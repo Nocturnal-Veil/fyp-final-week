@@ -218,11 +218,43 @@ export default function FeedbackScreen() {
         addText(item.question.prompt, 11, true)
         addText(`Question-specific advice: ${specificAdvice(item.primary, item.missing)}`)
       }
+      // Boxes mirror the Transcript tab: titled, filled, rounded; a row of boxes moves to a new page together.
+      const measure = (boxWidth: number, body: string) => {
+        pdf.setFont('helvetica', 'normal'); pdf.setFontSize(9)
+        const lines: string[] = pdf.splitTextToSize(body, boxWidth - 8)
+        return { lines, height: 11 + lines.length * 4.1 }
+      }
+      const boxRow = (boxes: Array<{ title: string; body: string; fill: string; titleColor: string }>) => {
+        const gap = 4
+        const boxWidth = (width - gap * (boxes.length - 1)) / boxes.length
+        const measured = boxes.map((item) => measure(boxWidth, item.body))
+        const height = Math.max(...measured.map((item) => item.height))
+        if (y + height > 282) { pdf.addPage(); y = 18 }
+        boxes.forEach((item, i) => {
+          const x = left + i * (boxWidth + gap)
+          pdf.setFillColor(item.fill); pdf.roundedRect(x, y, boxWidth, height, 3, 3, 'F')
+          pdf.setFont('helvetica', 'bold'); pdf.setFontSize(10); pdf.setTextColor(item.titleColor); pdf.text(item.title, x + 4, y + 6)
+          pdf.setFont('helvetica', 'normal'); pdf.setFontSize(9); pdf.setTextColor(colors.navy); pdf.text(measured[i].lines, x + 4, y + 11.5)
+        })
+        pdf.setTextColor('#000000')
+        y += height + 3
+      }
+      const conceptList = (names: string[]) => names.length ? names.map((name) => `• ${name}`).join('\n') : 'None'
       y += 3; addText('Transcript', 14, true)
-      session.questions.forEach((question, index) => {
-        addText(`${question.parent_question_id ? 'Follow-up' : `Question ${originals.findIndex((item) => item.id === question.id) + 1}`} · ${question.difficulty}: ${question.prompt}`, 11, true)
+      session.questions.forEach((question) => {
         const answer = answerByQuestion.get(question.id)
-        addText(`Candidate: ${answer?.is_skipped ? 'Skipped by candidate · Score 0/100' : answer?.answer_text || 'No answer recorded.'}`)
+        const score = answer?.recovered_score ?? answer?.overall_score
+        y += 6 // text is drawn from its baseline, so leave room below the previous box
+        addText(`${question.parent_question_id ? 'Follow-up' : `Question ${originals.findIndex((item) => item.id === question.id) + 1}`} · ${question.difficulty}${answer ? ` · Score ${score == null ? '—' : Math.round(Number(score))}/100` : ''}${answer?.recovered_score != null && answer.overall_score != null ? ` (${Math.round(Number(answer.overall_score))} before follow-up)` : ''}`, 9, true)
+        addText(question.prompt, 11, true)
+        y -= 2
+        boxRow([{ title: 'Candidate response', body: answer?.is_skipped ? 'Skipped by candidate · Score 0/100' : answer?.answer_text || 'No answer recorded.', fill: '#EFF0F4', titleColor: colors.navy }])
+        if (!answer) return
+        boxRow([{ title: 'Feedback', body: answer.feedback && !isEvaluatorUnavailableMessage(answer.feedback) ? answer.feedback : 'No feedback was returned for this answer.', fill: '#E7EEFE', titleColor: colors.blue }])
+        boxRow([
+          { title: 'Matched concepts', body: conceptList(unique(answer.matched_concepts ?? [])), fill: '#F3FBE1', titleColor: colors.green },
+          { title: 'Missing concepts', body: conceptList(unique(answer.missing_concepts ?? [])), fill: '#FBEDEC', titleColor: colors.red },
+        ])
       })
       pdf.save(`auxilio-interview-report-${session.id.slice(0, 8)}.pdf`)
     } catch (error) {
@@ -272,12 +304,32 @@ export default function FeedbackScreen() {
           const answer = answerByQuestion.get(question.id)
           const mainIndex = originals.findIndex((item) => item.id === question.id)
           const parentIndex = originals.findIndex((item) => item.id === question.parent_question_id)
+          // Same per-question value the points total uses, so the cards add up to it.
+          const score = answer?.recovered_score ?? answer?.overall_score
           return <article key={question.id} className="rounded-3xl bg-white p-6 md:p-7 shadow-sm" style={{ borderLeft: `4px solid ${question.parent_question_id ? '#a8bcff' : colors.blue}` }}>
-            <p className="text-xs uppercase font-bold" style={{ color: colors.blue }}>{question.parent_question_id ? `Follow-up to question ${parentIndex + 1}` : `Question ${mainIndex + 1}`} · {question.difficulty}</p>
+            <div className="flex justify-between gap-4">
+              <p className="text-xs uppercase font-bold" style={{ color: colors.blue }}>{question.parent_question_id ? `Follow-up to question ${parentIndex + 1}` : `Question ${mainIndex + 1}`} · {question.difficulty}</p>
+              {answer && <p className="shrink-0 text-right" style={{ color: colors.navy }}><strong className="text-xl">{score == null ? '—' : Math.round(Number(score))}</strong><span className="text-xs" style={{ color: colors.muted }}> / 100</span>{answer.recovered_score != null && answer.overall_score != null && <span className="block text-xs" style={{ color: colors.muted }}>{Math.round(Number(answer.overall_score))} before follow-up</span>}</p>}
+            </div>
             <h2 className="text-lg font-bold mt-2" style={{ color: colors.navy }}>{question.prompt}</h2>
-            <p className="text-xs font-bold uppercase mt-5" style={{ color: colors.muted }}>Candidate response</p>
-            <p className="rounded-2xl p-4 mt-2 text-sm leading-relaxed whitespace-pre-wrap" style={{ background: colors.background, color: colors.navy }}>{answer?.is_skipped ? 'Skipped by candidate · Score 0/100' : answer?.answer_text || 'No response recorded.'}</p>
-            {answer?.feedback && !isEvaluatorUnavailableMessage(answer.feedback) && <p className="text-sm mt-3" style={{ color: colors.navy }}>{answer.feedback}</p>}
+            <div className="rounded-2xl p-4 mt-5" style={{ background: colors.background }}>
+              <p className="text-sm font-bold mb-2" style={{ color: colors.navy }}>Candidate response</p>
+              <p className="text-sm leading-relaxed whitespace-pre-wrap" style={{ color: colors.navy }}>{answer?.is_skipped ? 'Skipped by candidate · Score 0/100' : answer?.answer_text || 'No response recorded.'}</p>
+            </div>
+            {answer && <div className="rounded-2xl p-4 mt-3" style={{ background: 'rgba(97,146,252,0.1)' }}>
+              <p className="text-sm font-bold mb-2" style={{ color: colors.blue }}>Feedback</p>
+              <p className="text-sm leading-relaxed whitespace-pre-wrap" style={{ color: colors.navy }}>{answer.feedback && !isEvaluatorUnavailableMessage(answer.feedback) ? answer.feedback : 'No feedback was returned for this answer.'}</p>
+            </div>}
+            {answer && <div className="grid sm:grid-cols-2 gap-3 mt-4">
+              {([
+                ['Matched concepts', 'Covered in your answer. Synonyms and equivalent wording count.', unique(answer.matched_concepts ?? []), 'rgba(199,239,102,0.25)', colors.green],
+                ['Missing concepts', 'Not covered. Marks were deducted for these.', unique(answer.missing_concepts ?? []), 'rgba(194,65,59,0.07)', colors.red],
+              ] as const).map(([label, hint, names, background, color]) => <div key={label} className="rounded-2xl p-4" style={{ background }}>
+                <p className="text-sm font-bold" style={{ color }}>{label}</p>
+                <p className="text-xs mb-2" style={{ color: colors.muted }}>{hint}</p>
+                {names.length ? <ul className="flex flex-wrap gap-2">{names.map((name) => <li key={name} className="rounded-full bg-white px-3 py-1 text-sm" style={{ color: colors.navy }}>{name}</li>)}</ul> : <p className="text-sm" style={{ color: colors.muted }}>None</p>}
+              </div>)}
+            </div>}
             {answer && <p className="text-xs mt-3" style={{ color: colors.muted }}>{answer.answer_source === 'voice' ? 'Transcribed voice response' : 'Written response'}</p>}
           </article>
         })}
