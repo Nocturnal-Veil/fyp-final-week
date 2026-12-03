@@ -44,6 +44,17 @@ const formatTime = (seconds: number) => {
   return `${minutes}:${remainder}`
 }
 
+async function readJsonResponse(response: Response) {
+  const body = await response.text()
+  try {
+    return JSON.parse(body)
+  } catch {
+    const responsePath = response.url ? new URL(response.url).pathname : 'the request'
+    const redirect = response.redirected ? ` (the request was redirected to ${responsePath})` : ''
+    throw new Error(`Expected JSON from ${responsePath}, but the server returned HTTP ${response.status}${redirect}.`)
+  }
+}
+
 export default function InterviewScreen({
   type: _type,
 }: {
@@ -159,7 +170,7 @@ export default function InterviewScreen({
       try {
         const response = await fetch(`/api/sessions/${sessionId}`)
 
-        const result = await response.json()
+        const result = await readJsonResponse(response)
 
         if (!response.ok)
           throw new Error(result.error ?? "This interview could not be loaded.")
@@ -207,7 +218,7 @@ export default function InterviewScreen({
           `/api/topics?${query}&difficulty=${encodeURIComponent(difficulty)}`,
           { signal: controller.signal, cache: "no-store" },
         )
-        const result = await response.json()
+        const result = await readJsonResponse(response)
         if (!response.ok)
           throw new Error(result.error ?? "Question availability could not load.")
         setAvailableQuestionCount(result.count ?? 0)
@@ -231,7 +242,7 @@ export default function InterviewScreen({
       try {
         const response = await fetch("/api/topics")
 
-        const result = await response.json()
+        const result = await readJsonResponse(response)
 
         if (!response.ok)
           throw new Error(result.error ?? "Topics could not load.")
@@ -341,7 +352,7 @@ export default function InterviewScreen({
         }),
       })
 
-      const result = await response.json()
+      const result = await readJsonResponse(response)
 
       if (!response.ok)
         throw new Error(result.error ?? "Could not start the interview.")
@@ -361,7 +372,7 @@ export default function InterviewScreen({
   const refreshSession = async () => {
     const refreshed = await fetch(`/api/sessions/${sessionId}`)
 
-    const refreshedResult = await refreshed.json()
+    const refreshedResult = await readJsonResponse(refreshed)
 
     if (!refreshed.ok)
       throw new Error(refreshedResult.error ?? "The next question could not load.")
@@ -380,7 +391,7 @@ export default function InterviewScreen({
         { method: "POST" },
       )
 
-      const result = await response.json()
+      const result = await readJsonResponse(response)
 
       if (!response.ok)
         throw new Error(result.error ?? "Your answer could not be evaluated.")
@@ -478,7 +489,7 @@ export default function InterviewScreen({
         }),
       })
 
-      const result = await response.json()
+      const result = await readJsonResponse(response)
 
       if (!response.ok)
         throw new Error(result.error ?? "Your answer could not be saved.")
@@ -524,7 +535,7 @@ export default function InterviewScreen({
         body: form,
       })
 
-      const result = (await response.json()) as { text?: string; error?: string }
+      const result = (await readJsonResponse(response)) as { text?: string; error?: string }
 
       if (!response.ok)
         throw new Error(

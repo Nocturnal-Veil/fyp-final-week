@@ -3,10 +3,10 @@ import { requireUser } from '@/lib/api-auth'
 import { tryCompleteSession } from '@/lib/completeSession'
 import { evaluateAnswer } from '@/lib/evaluateAnswer'
 import { routeError } from '@/lib/route-response'
-import { clamp, scoreFromPoints } from '@/lib/scoring'
+import { scoreCorrectness, scoreFromPoints } from '@/lib/scoring'
 import { createAdminClient } from '@/lib/supabase-admin'
-import { FOLLOW_UP_THRESHOLD, MAX_FOLLOW_UPS, easierDifficulty } from '@/lib/verification'
-import { insertFollowUpForParent, storedFollowUp } from '@/lib/followUps'
+import { MAX_FOLLOW_UPS, easierDifficulty } from '@/lib/verification'
+import { insertFollowUpForParent, selectFollowUp } from '@/lib/followUps'
 
 type Context = { params: Promise<{ sessionId: string; questionId: string }> }
 
@@ -28,7 +28,7 @@ export async function POST(_request: NextRequest, { params }: Context) {
 
     const { data: answer, error: answerError } = await admin
       .from('session_answers')
-      .select('id, answer_text, correctness_score, missing_concepts, evaluation_status')
+      .select('id, answer_text, missing_concepts, evaluation_status')
       .eq('session_id', session.id)
       .eq('question_id', questionId)
       .maybeSingle()
@@ -39,37 +39,32 @@ export async function POST(_request: NextRequest, { params }: Context) {
     // Only the request that flips the answer out of 'pending' evaluates it, so retries never double-evaluate.
     if (answer.evaluation_status === 'pending') {
       const { data: question, error: questionError } = await admin
-        .from('questions')
-        .select('id, topic_id, document_id, difficulty, prompt, reference_answer, concepts, parent_question_id, evaluation_criteria, counterquestion_text, followup_expected_concepts, max_counterquestions')
+        .from('interview_session_questions')
+        .select('id, session_id, source_bank, topic_id, document_id, difficulty, prompt, reference_answer, concepts, parent_question_id, evaluation_criteria, counterquestion_text, followup_expected_concepts, max_counterquestions')
         .eq('id', questionId)
+        .eq('session_id', session.id)
         .single()
       if (questionError) throw questionError
 
       const { count: followUpCount, error: countError } = await admin
-        .from('questions')
+        .from('interview_session_questions')
         .select('id', { count: 'exact', head: true })
-        .in('id', session.question_ids)
+        .eq('session_id', session.id)
         .not('parent_question_id', 'is', null)
       if (countError) throw countError
 
       const parentCap = Math.max(0, Number(question.max_counterquestions ?? 1))
       const { count: parentFollowUpCount, error: parentCountError } = await admin
-        .from('questions')
+        .from('interview_session_questions')
         .select('id', { count: 'exact', head: true })
-        .in('id', session.question_ids)
+        .eq('session_id', session.id)
         .eq('parent_question_id', question.id)
       if (parentCountError) throw parentCountError
 
-      const correctness = Number(answer.correctness_score)
       // Eligibility is controlled by the session and per-question caps. The score
       // threshold and targeted missing-concept match decide whether to add one.
       const canFollowUp = !question.parent_question_id &&
         (followUpCount ?? 0) < MAX_FOLLOW_UPS && (parentFollowUpCount ?? 0) < parentCap
-      const initialSavedFollowUp = storedFollowUp(
-        question,
-        answer.missing_concepts ?? [],
-        Number(answer.correctness_score) < FOLLOW_UP_THRESHOLD,
-      )
       const easier = easierDifficulty(question.difficulty)
 
       let update: Record<string, unknown>
@@ -82,9 +77,9 @@ export async function POST(_request: NextRequest, { params }: Context) {
           concepts: question.concepts,
           evaluationCriteria: question.evaluation_criteria,
           answer: answer.answer_text,
-        }, canFollowUp && !initialSavedFollowUp, easier)
-        // The rubric verdict replaces the instant keyword score: one score, no blending.
-        const rubric = scoreFromPoints(question.concepts, evaluation.points, answer.answer_text)
+        }, canFollowUp, easier)
+        // The evaluator handles paraphrases; saved keywords and exact references retain full credit.
+        const rubric = scoreFromPoints(question.concepts, evaluation.points, answer.answer_text, question.reference_answer)
         const overall = rubric.score
         update = {
           correctness_score: overall,
@@ -97,22 +92,20 @@ export async function POST(_request: NextRequest, { params }: Context) {
           evaluation_version: `openrouter:${evaluation.model}`,
           evaluation_status: 'completed',
         }
-        if (canFollowUp && (overall < FOLLOW_UP_THRESHOLD || initialSavedFollowUp)) {
-          followUp = storedFollowUp(question, rubric.missing, overall < FOLLOW_UP_THRESHOLD) ?? initialSavedFollowUp ?? evaluation.followUp
-        }
+        if (canFollowUp) followUp = selectFollowUp(question, rubric.missing, overall, evaluation.followUp)
       } catch (error) {
         console.error('[evaluate] LLM evaluation failed; using correctness-only fallback', error)
+        const fallback = scoreCorrectness(answer.answer_text, question.concepts, question.reference_answer)
         update = {
-          overall_score: clamp(correctness),
+          correctness_score: fallback.score,
+          overall_score: fallback.score,
+          matched_concepts: fallback.matched,
+          missing_concepts: fallback.missing,
           feedback: 'Correctness is ready. AI semantic feedback is temporarily unavailable.',
           evaluation_version: 'rubric-v1-fallback',
           evaluation_status: 'fallback',
         }
-        // Keep bank-authored counterquestions available even if OpenRouter is down.
-        // The saved follow-up has already been matched to the missing concepts above.
-        if (canFollowUp && (correctness < FOLLOW_UP_THRESHOLD || initialSavedFollowUp)) {
-          followUp = initialSavedFollowUp ?? storedFollowUp(question, answer.missing_concepts ?? [], correctness < FOLLOW_UP_THRESHOLD)
-        }
+        if (canFollowUp) followUp = selectFollowUp(question, fallback.missing, fallback.score)
       }
 
       const { data: claimed, error: updateError } = await admin
@@ -124,7 +117,7 @@ export async function POST(_request: NextRequest, { params }: Context) {
       if (updateError) throw updateError
 
       if (followUp && claimed.length) {
-        followUpAdded = await insertFollowUpForParent(admin, session, question, followUp, user.id)
+        followUpAdded = await insertFollowUpForParent(admin, session, question, followUp)
       }
     }
 

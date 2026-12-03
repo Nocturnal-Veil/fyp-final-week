@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 
-type Session = { id: string; topic_id: string; topicName: string; status: string; overall_score: number | null; started_at: string; completed_at: string | null; questionCount: number }
+type Session = { id: string; topic_id: string; topicName: string; categories: string[]; status: string; overall_score: number | null; started_at: string; completed_at: string | null; questionCount: number }
 const navy = '#11358B'
 const blue = '#6192FC'
 const lime = '#C7EF66'
@@ -75,7 +75,12 @@ export default function ProgressStatsScreen() {
             <div className="relative flex flex-1 items-end gap-3 px-3" style={{ backgroundImage: 'linear-gradient(to bottom, transparent 24%, rgba(17,53,139,0.06) 25%, transparent 25%, transparent 49%, rgba(17,53,139,0.06) 50%, transparent 50%, transparent 74%, rgba(17,53,139,0.06) 75%, transparent 75%)' }}>
             {chartSessions.map((session) => {
               const score = Math.max(0, Math.min(100, Number(session.overall_score)))
-              return <div key={session.id} className="h-full flex flex-col justify-end items-center flex-1 min-w-8 group" title={`${session.topicName}: ${score}% · ${new Date(session.started_at).toLocaleDateString()}`}>
+              return <div key={session.id} tabIndex={0} aria-describedby={`session-tooltip-${session.id}`} className="h-full flex flex-col justify-end items-center flex-1 min-w-8 group relative focus:outline-none">
+                <div id={`session-tooltip-${session.id}`} role="tooltip" className="pointer-events-none absolute z-10 left-1/2 top-1 w-56 -translate-x-1/2 rounded-xl p-3 text-left text-xs opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus:opacity-100" style={{ background: navy, color: 'white' }}>
+                  <p className="font-bold">Topics tested in the interview:</p>
+                  <p className="mt-1 leading-relaxed">{session.categories.join(', ')}</p>
+                  <p className="mt-2" style={{ color: 'rgba(255,255,255,0.75)' }}>{score}% · {new Date(session.started_at).toLocaleDateString()}</p>
+                </div>
                 <span className="text-xs font-bold mb-1" style={{ color: navy }}>{score}</span><div className="w-full max-w-11 rounded-t-lg transition-opacity group-hover:opacity-80" style={{ height: `${score}%`, minHeight: '3px', background: blue }} />
               </div>
             })}

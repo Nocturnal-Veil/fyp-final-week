@@ -18,6 +18,7 @@ const adminItems = [
   { id: 'manage-banks', label: 'Manage Question Banks', href: '/dashboard/admin/banks', icon: ContentIcon },
   { id: 'users', label: 'Users', href: '/dashboard/admin/users', icon: ProfileIcon },
   { id: 'analytics', label: 'Analytics', href: '/dashboard/admin/analytics', icon: HistoryIcon },
+  { id: 'video-reports', label: 'Video reports', href: '/dashboard/admin/video-reports', icon: HistoryIcon },
 ]
 
 interface Props {

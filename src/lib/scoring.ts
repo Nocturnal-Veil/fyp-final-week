@@ -42,9 +42,15 @@ export function toCorrectWords(concepts: Concept[]): Concept[] {
   return names.map((name) => ({ name, keywords: [], weight: 100 / names.length }))
 }
 
-export function scoreCorrectness(answer: string, rawConcepts: unknown) {
+export function scoreCorrectness(answer: string, rawConcepts: unknown, referenceAnswer?: string | null) {
   const concepts = parseConcepts(rawConcepts)
-  const normalizedAnswer = ` ${normalize(answer)} `
+  const normalizedAnswer = normalize(answer)
+  const normalizedReferenceAnswer = normalize(referenceAnswer ?? '')
+  if (normalizedReferenceAnswer && normalizedAnswer === normalizedReferenceAnswer) {
+    return { score: 100, matched: concepts.map((concept) => concept.name), missing: [] }
+  }
+
+  const normalizedAnswerWithBoundaries = ` ${normalizedAnswer} `
   const matched: string[] = []
   const missing: string[] = []
   let matchedWeight = 0
@@ -54,7 +60,7 @@ export function scoreCorrectness(answer: string, rawConcepts: unknown) {
     const weight = concept.weight ?? 1
     totalWeight += weight
     const terms = [concept.name, ...(concept.keywords ?? [])].map(normalize).filter(Boolean)
-    const isMatched = terms.some((term) => normalizedAnswer.includes(` ${term} `))
+    const isMatched = terms.some((term) => normalizedAnswerWithBoundaries.includes(` ${term} `))
     if (isMatched) {
       matched.push(concept.name)
       matchedWeight += weight
@@ -75,9 +81,15 @@ export type PointVerdict = { name: string; status: 'covered' | 'partial' | 'miss
 const credit = { covered: 1, partial: 0.5, missing: 0 }
 
 // The LLM only judges each rubric point; the score is computed here so it is reproducible and explainable.
-export function scoreFromPoints(rawConcepts: unknown, points: PointVerdict[], answer: string) {
+export function scoreFromPoints(rawConcepts: unknown, points: PointVerdict[], answer: string, referenceAnswer?: string | null) {
   const concepts = parseConcepts(rawConcepts)
   const normalizedAnswer = normalize(answer)
+  const normalizedReferenceAnswer = normalize(referenceAnswer ?? '')
+  if (normalizedReferenceAnswer && normalizedAnswer === normalizedReferenceAnswer) {
+    return { score: 100, matched: concepts.map((concept) => concept.name), missing: [] }
+  }
+
+  const normalizedAnswerWithBoundaries = ` ${normalizedAnswer} `
   const matched: string[] = []
   const missing: string[] = []
   let earned = 0
@@ -87,9 +99,13 @@ export function scoreFromPoints(rawConcepts: unknown, points: PointVerdict[], an
     const weight = concept.weight ?? 1
     total += weight
     const point = points.find((item) => normalize(item.name) === normalize(concept.name))
+    const terms = [concept.name, ...(concept.keywords ?? [])].map(normalize).filter(Boolean)
+    const keywordMatched = terms.some((term) => normalizedAnswerWithBoundaries.includes(` ${term} `))
     const evidence = normalize(point?.evidence ?? '')
     // A verdict whose quote is not actually in the answer is treated as hallucinated.
-    const value = point && evidence && normalizedAnswer.includes(evidence) ? credit[point.status] ?? 0 : 0
+    const value = keywordMatched
+      ? 1
+      : point && evidence && normalizedAnswer.includes(evidence) ? credit[point.status] ?? 0 : 0
     earned += weight * value
     if (value) matched.push(concept.name)
     else missing.push(concept.name)

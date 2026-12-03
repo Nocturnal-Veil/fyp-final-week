@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { parseConcepts, type Concept } from './scoring'
 
 export const QUESTION_BANKS = [
   { slug: 'devops', table: 'devops_questions', name: 'DevOps', description: 'Cloud infrastructure, containers, automation, networking, and reliable operations.' },
@@ -14,10 +15,6 @@ export function getQuestionBank(slug: unknown) {
   return QUESTION_BANKS.find((bank) => bank.slug === slug) ?? null
 }
 
-/**
- * The source banks store follow-up criteria as semicolon-delimited text, while
- * public.questions stores this field as JSONB and requires a JSON array.
- */
 export function parseFollowUpExpectedConcepts(value: unknown): string[] {
   if (Array.isArray(value)) {
     return value.filter((part): part is string => typeof part === 'string')
@@ -41,56 +38,91 @@ export function parseFollowUpExpectedConcepts(value: unknown): string[] {
   return trimmed.split(/[;,|]/).map((part) => part.trim()).filter(Boolean)
 }
 
-export async function syncQuestionBank(admin: SupabaseClient, slug: QuestionBankSlug) {
+export type BankQuestion = {
+  sourceQuestionId: string
+  prompt: string
+  referenceAnswer: string
+  difficulty: string
+  category: string | null
+  concepts: Concept[]
+  evaluationCriteria: string | null
+  counterquestionText: string | null
+  followupExpectedConcepts: string[]
+  maxCounterquestions: number
+  isActive: boolean
+}
+
+function parseBankConcepts(value: unknown): Concept[] {
+  if (Array.isArray(value)) {
+    if (value.every((item) => typeof item === 'string')) {
+      return value
+        .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+        .map((name) => ({ name: name.trim(), keywords: [], weight: 1 }))
+    }
+    return parseConcepts(value)
+  }
+  if (typeof value !== 'string' || !value.trim()) return []
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (Array.isArray(parsed)) return parseBankConcepts(parsed)
+  } catch {
+    // Legacy CSV imports store concepts as a delimited string.
+  }
+  return value.split(/[|;,]/).map((name) => name.trim()).filter(Boolean)
+    .map((name) => ({ name, keywords: [], weight: 1 }))
+}
+
+export function normalizeBankQuestion(value: Record<string, unknown>): BankQuestion | null {
+  const sourceId = value.id
+  const promptValue = typeof value.prompt === 'string' ? value.prompt : value.question
+  const answerValue = typeof value.reference_answer === 'string'
+    ? value.reference_answer
+    : typeof value.referenceAnswer === 'string' ? value.referenceAnswer : value.answer
+  const prompt = typeof promptValue === 'string' ? promptValue.trim() : ''
+  const referenceAnswer = typeof answerValue === 'string' ? answerValue.trim() : ''
+  const requestedDifficulty = typeof value.difficulty === 'string' ? value.difficulty.toLowerCase().trim() : ''
+  const difficulty = requestedDifficulty === 'hard' ? 'advanced'
+    : requestedDifficulty === 'medium' ? 'intermediate'
+      : requestedDifficulty === 'easy' ? 'beginner' : requestedDifficulty
+  if (sourceId === null || sourceId === undefined || !prompt || !referenceAnswer ||
+    !['beginner', 'intermediate', 'advanced'].includes(difficulty)) return null
+
+  const maxCounterquestions = Number(value.max_counterquestions ?? 1)
+  return {
+    sourceQuestionId: String(sourceId),
+    prompt,
+    referenceAnswer,
+    difficulty,
+    category: typeof value.category === 'string' ? value.category : null,
+    concepts: parseBankConcepts(value.concepts),
+    evaluationCriteria: typeof value.evaluation_criteria === 'string' ? value.evaluation_criteria : null,
+    counterquestionText: typeof value.counterquestion_text === 'string'
+      ? value.counterquestion_text
+      : typeof value.counterquestion_prompt === 'string' ? value.counterquestion_prompt : null,
+    followupExpectedConcepts: parseFollowUpExpectedConcepts(value.followup_expected_concepts),
+    maxCounterquestions: Number.isInteger(maxCounterquestions) ? Math.max(0, maxCounterquestions) : 1,
+    isActive: value.is_active !== false,
+  }
+}
+
+export async function readQuestionBank(admin: SupabaseClient, slug: QuestionBankSlug) {
   const bank = getQuestionBank(slug)
   if (!bank) throw new Error('The selected question bank is not supported.')
 
-  const { data: rows, error: sourceError } = await admin
+  const { data, error } = await admin
     .from(bank.table)
     .select('*')
     .order('id', { ascending: true })
-  if (sourceError) {
-    if (sourceError.code === '42501') {
-      throw new Error(`The server cannot read ${bank.table} yet. Apply migration 012_question_bank_permissions.sql in Supabase.`)
+  if (error) {
+    if (error.code === '42501') {
+      throw new Error(`The server cannot read ${bank.table} yet. Apply migration 014_session_question_snapshots.sql in Supabase.`)
     }
-    throw new Error(`Could not read ${bank.table}. Confirm that the table exists and has the finalized question-bank columns.`)
+    throw new Error(`Could not read ${bank.table}. Confirm that the table exists and is available in the public schema.`)
   }
 
-  const validRows = (rows ?? []).flatMap((row: Record<string, unknown>) => {
-    const sourceId = row.id
-    const promptValue = typeof row.prompt === 'string' ? row.prompt : row.question
-    const answerValue = typeof row.reference_answer === 'string' ? row.reference_answer : row.answer
-    const prompt = typeof promptValue === 'string' ? promptValue.trim() : ''
-    const referenceAnswer = typeof answerValue === 'string' ? answerValue.trim() : ''
-    const requestedDifficulty = typeof row.difficulty === 'string' ? row.difficulty.toLowerCase().trim() : ''
-    const difficulty = requestedDifficulty === 'hard' ? 'advanced' : requestedDifficulty
-    if (sourceId === null || sourceId === undefined || !prompt || !referenceAnswer ||
-        !['beginner', 'intermediate', 'advanced'].includes(difficulty)) return []
-
-    return [{
-      source_bank: slug,
-      source_question_id: String(sourceId),
-      topic_id: null as string | null,
-      category: typeof row.category === 'string' ? row.category : null,
-      prompt,
-      reference_answer: referenceAnswer,
-      field_slug: typeof row.field_slug === 'string' ? row.field_slug : slug,
-      competency: typeof row.competency === 'string' ? row.competency : typeof row.category === 'string' ? row.category : bank.name,
-      difficulty,
-      evaluation_criteria: typeof row.evaluation_criteria === 'string' ? row.evaluation_criteria : null,
-      counterquestion_text: typeof row.counterquestion_text === 'string' ? row.counterquestion_text : null,
-      followup_expected_concepts: parseFollowUpExpectedConcepts(row.followup_expected_concepts),
-      max_counterquestions: typeof row.max_counterquestions === 'number' && Number.isInteger(row.max_counterquestions)
-        ? Math.max(0, row.max_counterquestions)
-        : 1,
-      concepts: Array.isArray(row.concepts) ? row.concepts : [],
-      is_active: true,
-      document_id: null,
-      parent_question_id: null,
-    }]
-  })
-
-  if (!validRows.length) throw new Error(`${bank.table} has no usable questions. Check prompt, reference_answer, difficulty, and id values.`)
+  const questions = (data ?? [])
+    .map((row) => normalizeBankQuestion(row as Record<string, unknown>))
+    .filter((question): question is BankQuestion => question !== null && question.isActive)
 
   const { data: topic, error: topicError } = await admin
     .from('topics')
@@ -106,31 +138,5 @@ export async function syncQuestionBank(admin: SupabaseClient, slug: QuestionBank
     topicId = existingTopic.id
   }
 
-  const rowsWithTopic = validRows.map((row) => ({ ...row, topic_id: topicId }))
-  const { error: syncError } = await admin.from('questions')
-    .upsert(rowsWithTopic, { onConflict: 'source_bank,source_question_id' })
-  if (syncError) {
-    if (syncError.code === '42P10') {
-      throw new Error('Question-bank upsert index is missing or outdated. Apply migration 013_repair_question_bank_upsert_index.sql, then try again.')
-    }
-    if (syncError.code === '23514') {
-      throw new Error(`A questions-table check constraint rejected ${bank.name} rows (${syncError.message}). The sync sends follow-up expected concepts as a JSON array.`)
-    }
-    throw new Error(`Could not sync ${bank.table} into the app question bank (database error ${syncError.code ?? 'unknown'}). Check migrations 010 and 013.`)
-  }
-
-  const activeSourceIds = new Set(validRows.map((row) => row.source_question_id))
-  const { data: previouslySynced, error: previousError } = await admin.from('questions')
-    .select('id,source_question_id').eq('source_bank', slug)
-  if (previousError) throw new Error(`Could not verify the ${bank.name} question-bank sync.`)
-  const staleQuestionIds = (previouslySynced ?? [])
-    .filter((row) => !activeSourceIds.has(row.source_question_id))
-    .map((row) => row.id)
-  if (staleQuestionIds.length) {
-    const { error: deactivateError } = await admin.from('questions')
-      .update({ is_active: false }).in('id', staleQuestionIds)
-    if (deactivateError) throw new Error(`Could not deactivate removed ${bank.name} questions.`)
-  }
-
-  return { bank, topicId: String(topicId), count: validRows.length }
+  return { bank, topicId: String(topicId), questions }
 }

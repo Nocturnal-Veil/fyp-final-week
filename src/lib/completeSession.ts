@@ -22,8 +22,9 @@ export async function tryCompleteSession(admin: ReturnType<typeof createAdminCli
   }
 
   const { data: questions, error: questionsError } = await admin
-    .from('questions')
+    .from('interview_session_questions')
     .select('id, parent_question_id')
+    .eq('session_id', session.id)
     .in('id', session.question_ids)
   if (questionsError) throw questionsError
   const parentById = new Map(questions.map((question) => [question.id, question.parent_question_id as string | null]))

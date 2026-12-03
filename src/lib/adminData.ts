@@ -108,8 +108,12 @@ export async function loadUserActivity(admin: AdminClient) {
 // Order matters: sessions first (their answers block question deletes), then the auth user,
 // whose cascade removes the profile, documents, chunks and PDF questions; Storage last.
 export async function deleteUserAccount(admin: AdminClient, userId: string) {
-  const { data: documents, error: documentsError } = await admin.from('documents').select('storage_path').eq('user_id', userId)
+  const [{ data: documents, error: documentsError }, { data: videoReports, error: videoReportsError }] = await Promise.all([
+    admin.from('documents').select('storage_path').eq('user_id', userId),
+    admin.from('interview_video_reports').select('storage_path').eq('user_id', userId),
+  ])
   if (documentsError) throw documentsError
+  if (videoReportsError) throw videoReportsError
 
   const { error: sessionsError } = await admin.from('interview_sessions').delete().eq('user_id', userId)
   if (sessionsError) throw sessionsError
@@ -121,6 +125,11 @@ export async function deleteUserAccount(admin: AdminClient, userId: string) {
   const paths = (documents ?? []).map((document) => document.storage_path as string)
   if (paths.length) {
     const { error: storageError } = await admin.storage.from('documents').remove(paths)
+    if (storageError) throw storageError
+  }
+  const videoPaths = (videoReports ?? []).map((report) => report.storage_path as string)
+  if (videoPaths.length) {
+    const { error: storageError } = await admin.storage.from('interview-video-reports').remove(videoPaths)
     if (storageError) throw storageError
   }
 }

@@ -39,6 +39,17 @@ describe('scoreCorrectness()', () => {
     expect(scoreCorrectness('I build software.', [{ name: 'war' }]).score).toBe(0)
   })
   it('scores 0 for an empty rubric', () => expect(scoreCorrectness('anything', []).score).toBe(0))
+  it('awards full credit for a normalized exact reference answer', () => {
+    expect(scoreCorrectness(
+      '  Transmission Control Protocol. ',
+      [{ name: 'reliable delivery', weight: 100 }],
+      'Transmission Control Protocol',
+    )).toEqual({ score: 100, matched: ['reliable delivery'], missing: [] })
+  })
+  it('awards full credit for an exact reference answer even when a question has no rubric concepts', () => {
+    expect(scoreCorrectness('A unit test checks one isolated unit.', [], 'A unit test checks one isolated unit.'))
+      .toEqual({ score: 100, matched: [], missing: [] })
+  })
 })
 
 describe('scoreFromPoints()', () => {
@@ -62,5 +73,27 @@ describe('scoreFromPoints()', () => {
   })
   it('treats a quote that is not in the answer as missing', () => {
     expect(scoreFromPoints(concepts, [{ name: 'Routing', status: 'covered', evidence: 'uses IP addresses' }], answer).score).toBe(0)
+  })
+  it('awards full credit for a matched saved keyword even when the evaluator marks it missing', () => {
+    expect(scoreFromPoints(
+      [{ name: 'Unit testing', keywords: ['isolated unit'], weight: 100 }],
+      [{ name: 'Unit testing', status: 'missing', evidence: '' }],
+      'A test checks one isolated unit.',
+    )).toEqual({ score: 100, matched: ['Unit testing'], missing: [] })
+  })
+  it('matches saved keyword phrases as whole terms', () => {
+    expect(scoreFromPoints(
+      [{ name: 'war', weight: 100 }],
+      [],
+      'The software is reliable.',
+    ).score).toBe(0)
+  })
+  it('awards full credit for the normalized exact reference answer despite missing AI verdicts', () => {
+    expect(scoreFromPoints(
+      [{ name: 'Reliable delivery', weight: 100 }],
+      [],
+      'Transmission Control Protocol.',
+      'Transmission Control Protocol',
+    )).toEqual({ score: 100, matched: ['Reliable delivery'], missing: [] })
   })
 })

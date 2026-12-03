@@ -18,7 +18,6 @@ const InterviewCamera = forwardRef<InterviewCameraHandle, Props>(function Interv
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null)
   const [recording, setRecording] = useState(false)
   const [elapsed, setElapsed] = useState(0)
-  const [savedCount, setSavedCount] = useState(0)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -56,8 +55,7 @@ const InterviewCamera = forwardRef<InterviewCameraHandle, Props>(function Interv
                 durationSeconds: Math.floor((Date.now() - recordingStartedAt.current) / 1000),
                 mimeType, video,
               })
-              setSavedCount((count) => count + 1)
-              setNotice('Video saved on this device. Open Practice History → Recorded sessions to watch it.')
+              setNotice('Video saved on this device.')
             }
           } catch (saveError) {
             setError(saveError instanceof Error ? `Video could not be saved: ${saveError.message}` : 'Video could not be saved. Check available browser storage.')
@@ -120,8 +118,7 @@ const InterviewCamera = forwardRef<InterviewCameraHandle, Props>(function Interv
     </div>
     <div className="p-4">
       <div className="flex flex-wrap gap-2"><button type="button" onClick={() => recording ? void stopAndSave() : void startRecording()} disabled={!enabled} className="rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-50" style={{ background: recording ? '#fee4e2' : '#C7EF66', color: recording ? '#b42318' : '#11358B' }}>{recording ? 'Stop and save video' : 'Start camera recording'}</button>{!recording && cameraStream && <button type="button" onClick={() => void stopAndSave()} className="rounded-xl border px-4 py-2 text-sm font-bold" style={{ borderColor: 'rgba(17,53,139,0.16)', color: '#11358B' }}>Turn camera off</button>}</div>
-      <p className="mt-3 text-xs leading-relaxed" style={{ color: 'rgba(17,53,139,0.55)' }}>Video recordings stay in this browser on this device; they are not uploaded to Supabase. Each video is attached to this interview session and appears in Recorded sessions after it is saved.</p>
-      {savedCount > 0 && <p className="mt-2 text-xs font-semibold" style={{ color: '#2f7d32' }}>{savedCount} recording{savedCount === 1 ? '' : 's'} saved for this session.</p>}
+      <p className="mt-3 text-xs" style={{ color: 'rgba(17,53,139,0.55)' }}>Videos stay on this device unless you choose to report one to an admin.</p>
       {notice && <p className="mt-2 text-xs" style={{ color: '#2f7d32' }}>{notice}</p>}
       {error && <p role="alert" className="mt-2 text-xs" style={{ color: '#b42318' }}>{error}</p>}
     </div>

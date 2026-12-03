@@ -1,7 +1,7 @@
 import { createAdminClient } from './supabase-admin'
 import { parseConcepts } from './scoring'
 import { parseFollowUpExpectedConcepts } from './questionBanks'
-import { MAX_FOLLOW_UPS } from './verification'
+import { FOLLOW_UP_THRESHOLD, MAX_FOLLOW_UPS } from './verification'
 
 type AdminClient = ReturnType<typeof createAdminClient>
 
@@ -50,8 +50,23 @@ export function storedFollowUp(
   }
 }
 
+export function selectFollowUp(
+  question: Record<string, unknown>,
+  missingNames: string[],
+  score: number,
+  generatedFollowUp: FollowUpQuestion | null = null,
+): FollowUpQuestion | null {
+  if (score >= 100) return null
+
+  const weakAnswer = score < FOLLOW_UP_THRESHOLD
+  const savedFollowUp = storedFollowUp(question, missingNames, weakAnswer)
+  if (savedFollowUp) return savedFollowUp
+  return weakAnswer ? generatedFollowUp : null
+}
+
 type FollowUpParent = {
   id: string
+  source_bank?: string | null
   topic_id: string
   document_id: string | null
   difficulty: string
@@ -65,23 +80,25 @@ export async function insertFollowUpForParent(
   session: { id: string; question_ids: string[] },
   parent: FollowUpParent,
   followUp: FollowUpQuestion,
-  userId: string,
 ) {
   if (parent.parent_question_id) return false
   const parentCap = Math.max(0, Number(parent.max_counterquestions ?? 1))
   if (parentCap <= 0) return false
 
   const [{ count: totalCount, error: totalError }, { count: parentCount, error: parentError }] = await Promise.all([
-    admin.from('questions').select('id', { count: 'exact', head: true })
-      .in('id', session.question_ids).not('parent_question_id', 'is', null),
-    admin.from('questions').select('id', { count: 'exact', head: true })
-      .in('id', session.question_ids).eq('parent_question_id', parent.id),
+    admin.from('interview_session_questions').select('id', { count: 'exact', head: true })
+      .eq('session_id', session.id).not('parent_question_id', 'is', null),
+    admin.from('interview_session_questions').select('id', { count: 'exact', head: true })
+      .eq('session_id', session.id).eq('parent_question_id', parent.id),
   ])
   if (totalError) throw totalError
   if (parentError) throw parentError
   if ((totalCount ?? 0) >= MAX_FOLLOW_UPS || (parentCount ?? 0) >= parentCap) return false
 
-  const { data: inserted, error: insertError } = await admin.from('questions').insert({
+  const { data: inserted, error: insertError } = await admin.from('interview_session_questions').insert({
+    session_id: session.id,
+    source_bank: parent.source_bank ?? null,
+    source_question_id: null,
     topic_id: parent.topic_id,
     document_id: parent.document_id,
     parent_question_id: parent.id,
@@ -89,22 +106,30 @@ export async function insertFollowUpForParent(
     prompt: followUp.prompt,
     reference_answer: followUp.referenceAnswer,
     concepts: followUp.concepts,
-    is_active: false,
-    created_by: userId,
+    followup_expected_concepts: followUp.concepts.map((concept) => concept.name),
+    max_counterquestions: 0,
   }).select('id').single()
   if (insertError) throw insertError
 
-  const { data: added, error: addError } = await admin.rpc('insert_follow_up_question', {
+  const { data: added, error: addError } = await admin.rpc('insert_follow_up_session_question', {
     p_session_id: session.id,
+    p_parent_question_id: parent.id,
     p_question_id: inserted.id,
     p_max_follow_ups: MAX_FOLLOW_UPS,
+    p_max_parent_follow_ups: parentCap,
   })
   if (addError) {
-    await admin.from('questions').delete().eq('id', inserted.id)
+    const { error: cleanupError } = await admin.from('interview_session_questions')
+      .delete().eq('session_id', session.id).eq('id', inserted.id)
+    if (cleanupError) {
+      throw new Error(`Could not add the follow-up (${addError.message}) or clean it up (${cleanupError.message}).`)
+    }
     throw addError
   }
   if (!added) {
-    await admin.from('questions').delete().eq('id', inserted.id)
+    const { error: cleanupError } = await admin.from('interview_session_questions')
+      .delete().eq('session_id', session.id).eq('id', inserted.id)
+    if (cleanupError) throw cleanupError
     return false
   }
   return true

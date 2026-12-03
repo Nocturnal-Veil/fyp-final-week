@@ -1,31 +1,242 @@
 # Answer Evaluation and Scoring
 
-Status: **implemented 2026-11-19.** Section 0 describes what the code does now. Sections 1–6 are the original proposal and research; where the implementation differs, the text says so.
+Status: **Current implementation, reconciled 2026-12-02.** Section 0 is the authoritative description of the code now. Sections 1–6 preserve the original problem statement, proposal, and research; they are historical context, not a complete specification of the current algorithm.
 
-## 0. Implemented algorithm
+## 0. Current scoring behavior
 
-1. **Instant score.** On submit, `scoreCorrectness` (`src/lib/scoring.ts`) matches the rubric's words in the answer. This score is shown at once but is provisional.
-2. **AI checks each rubric point.** `evaluateAnswer` (`src/lib/evaluateAnswer.ts`) asks the LLM, at temperature 0, for one verdict per rubric point: `covered`, `partial` or `missing`, plus the exact quote from the answer. Synonyms and paraphrases count ("thirty-two bits" covers `32 bits`). The LLM never gives a number.
-3. **Evidence check.** If the quote is not found in the answer (ignoring case, punctuation and spacing), that point counts as missing.
-4. **Score = arithmetic in code.** `scoreFromPoints`: `Σ weight × (covered 1, partial 0.5, missing 0) / Σ weight × 100`. Weights are equal (`100 / number of points`). This one number replaces `correctness_score` and `overall_score`; there is no 50/50 blend and `semantic_score` is null.
-5. **Models.** Primary `OPENROUTER_MODEL` (default `baidu/ernie-5.5-flash-preview:free`). If it fails or takes over 45 s, the backup `OPENROUTER_FALLBACK_MODEL` (`particle-ai/particle-1:free`) is tried once.
-6. **Fallback.** If both models fail, the keyword score from step 1 is kept, the answer gets `evaluation_status = 'fallback'`, and the results page says the score is estimated.
-7. **Rubric rule.** Rubric points never repeat words from the question. All existing banks were cleaned to this rule, and the System Design and DevOps rubrics were rewritten as key points from their reference answers.
+### 0.1 Rubrics and weights
 
-Example results with the free models (2026-11-19):
+Every question snapshot has a rubric in its `concepts` field. A rubric item is one answer fact or concept:
 
-| Question | Answer | Old | New |
-|---|---|---|---|
-| How many bits are in an IPv4 address? | "thirty-two bits long" | 50 | 100 |
-| Default port for HTTP? | "port 443" (wrong) | 50 | 0 |
-| git merge vs rebase (3 points) | paraphrase covering 2 points | — | 67 |
+```ts
+{
+  name: "IP address",
+  keywords: ["logical address"],
+  weight: 60
+}
+```
 
-**Not implemented from the proposal:** alias lists per key point, an admin "key point + aliases" UI, plural/stem matching in the keyword fallback, and falling back to keywords for a single rejected quote (a rejected quote just scores 0).
+- `name` is the canonical label shown in evaluation results.
+- `keywords` are literal accepted terms/phrases for deterministic matching. Legacy `aliases` fields are also read as keywords.
+- `weight` is the item's relative share of the question score. Weights do not have to add up to 100; only their proportions matter.
+- A missing, zero, or negative weight is treated as `1`. A missing rubric is an empty rubric.
+
+Rubric sources can prepare weights differently:
+
+- Admin question banks entered as correct words deduplicate equivalent names and assign each distinct word an equal share (`100 / count`); this mode does not add synonyms automatically.
+- Bank questions with structured concepts can supply names, keywords, and weights. Legacy string lists become equal-weight concepts.
+- PDF-generated questions use one or two factual correctness factors with equal weights (`100 / factor count`) and their generated keywords.
+- A stored counterquestion uses the relevant original concept's keywords and weight when its expected concept maps to a missing rubric concept.
+
+See [`src/lib/scoring.ts`](src/lib/scoring.ts), [`src/lib/questionBanks.ts`](src/lib/questionBanks.ts), and [`src/lib/generateQuestions.ts`](src/lib/generateQuestions.ts).
+
+### 0.2 Answer lifecycle: provisional score, then final score
+
+1. **Submission saves an instant, deterministic estimate.** `scoreCorrectness` normalizes the answer and checks the rubric's concept names and keywords. The result is provisional; normal answers remain `evaluation_status = 'pending'`.
+2. **The evaluation endpoint grades the saved answer.** The LLM returns a verdict for each rubric item—`covered`, `partial`, or `missing`—and evidence quoted from the candidate's answer. It does not choose a numeric score.
+3. **The server computes one final answer score.** `scoreFromPoints` combines the rubric weights, validated evidence, keyword matches, and any exact reference-answer match. That final score replaces the provisional score in both `correctness_score` and `overall_score`; `semantic_score` remains `null`.
+4. **If AI evaluation is unavailable, the answer uses deterministic scoring.** The keyword/reference scorer is rerun, the answer is marked `evaluation_status = 'fallback'`, and the session is marked as a fallback session. No AI-generated follow-up is available in this branch, though a matching saved bank counterquestion can still be selected.
+
+The score is rounded to two decimal places and clamped to the range 0–100. The report presents one score per answer, not an average of a keyword score and an AI score.
+
+### 0.3 Deterministic matching
+
+Before comparison, text is lowercased, punctuation and other non-alphanumeric characters are replaced with spaces, repeated whitespace is collapsed, and surrounding whitespace is trimmed. This makes capitalization, punctuation, and spacing differences insignificant.
+
+For rubric keywords, matching is by whole word or phrase after normalization. For example:
+
+| Rubric term | Answer text | Keyword match |
+|---|---|---|
+| `war` | `software` | No |
+| `routing table` | `uses the routing table` | Yes |
+| `TCP/IP` | `TCP IP` | Yes, after punctuation normalization |
+
+This is literal matching, not stemming, fuzzy matching, negation detection, or general semantic reasoning. A keyword appearing in a negated or incorrect sentence can still match; see the limitations below.
+
+#### Exact reference-answer override
+
+If the entire candidate answer equals the entire saved reference answer after normalization, it earns **100**, even if the answer's rubric is empty or the evaluator would otherwise mark a point missing. This is exact normalized equality—not substring matching and not paraphrase matching.
+
+For example, `Transmission Control Protocol.` and ` transmission control protocol ` normalize to the same full string. `Transmission Control Protocol is connection-oriented` does not equal that reference answer.
+
+#### Instant/provisional keyword score
+
+For each rubric concept, the scorer checks the normalized concept name and keywords against the normalized answer using whole-term boundaries. Every matched concept earns its full weight; unmatched concepts earn zero:
+
+```text
+provisional score =
+  100 × (sum of matched concept weights / sum of all concept weights)
+```
+
+If there are no concepts, a non-exact answer scores 0 in this deterministic path. The exact-reference override still applies.
+
+### 0.4 Final rubric score with AI evidence
+
+The evaluator is asked to return one point per rubric item:
+
+| Verdict | Credit |
+|---|---:|
+| `covered` | 1.0 × weight |
+| `partial` | 0.5 × weight |
+| `missing` | 0 × weight |
+
+Before applying the verdict, the server applies two deterministic safeguards:
+
+1. **Saved keyword wins full credit.** If the candidate's answer contains the rubric's name or one of its saved keywords as a whole term/phrase, that concept earns its full weight—even if the LLM returned `partial` or `missing`.
+2. **Evidence must exist.** Otherwise, a non-empty evidence quote must be present in the normalized answer. A `covered` or `partial` verdict without a real quote receives zero. The quote is checked as a normalized substring; it does not have to repeat the rubric label. A missing or invalid quote cannot earn credit.
+
+The final formula is:
+
+```text
+answer score =
+  100 × sum(earned concept weights) / sum(all concept weights)
+
+earned weight =
+  full weight,  if a saved keyword matched
+  verdict credit × weight, if valid evidence supports the verdict
+  zero, otherwise
+```
+
+The exact-reference override is applied before these per-concept rules.
+
+#### Worked weighted example
+
+Rubric:
+
+| Concept | Weight |
+|---|---:|
+| Logical addressing | 60 |
+| Route selection | 40 |
+
+Answer: `The network layer uses an IP address.`
+
+Suppose `IP address` is a saved keyword for logical addressing, and the LLM says route selection is missing:
+
+```text
+(60 × 1.0 + 40 × 0) / 100 × 100 = 60
+```
+
+If the answer is `The network layer uses an IP address and chooses the path.`, it still matches the first keyword, but contains no saved keyword for route selection. If the LLM marks route selection `partial` and quotes `chooses the path` as valid evidence:
+
+```text
+(60 × 1.0 + 40 × 0.5) / 100 × 100 = 80
+```
+
+If no keyword matched and the LLM's quote is absent from the answer, that point earns zero even if the LLM labeled it `covered`.
+
+#### Equal-weight example
+
+With four equal rubric items, three covered and one partial:
+
+```text
+(1 + 1 + 1 + 0.5) / 4 × 100 = 87.5
+```
+
+### 0.5 Fallback scoring
+
+If both configured OpenRouter evaluation attempts fail, time out, or return an unusable evaluation, the system:
+
+- recalculates from the saved reference answer and literal rubric keywords;
+- sets `correctness_score` and `overall_score` to that deterministic result;
+- stores deterministic matched/missing concept lists;
+- marks the answer as `fallback`, with a notice that AI feedback was unavailable.
+
+Fallback scoring does not infer a paraphrase unless it is an exact normalized reference answer or includes a saved concept name/keyword. If the deterministic score is 100, a follow-up is suppressed. A saved bank counterquestion may still be selected for remaining gaps; no new AI-generated follow-up is created without a successful AI response.
+
+## 0.6 Follow-up selection and grading
+
+### When a follow-up can be asked
+
+Follow-up selection happens **after final grading**, never from the submission-time provisional score. The current rules are:
+
+1. A final score of **100** suppresses follow-ups, regardless of an earlier provisional miss or a model-generated suggestion.
+2. A saved bank counterquestion is selected when its configured expected concepts match concepts still missing from the final rubric result. For a score from 50 up to (but not including) 100, this targeted match is required.
+3. If the final score is **below 50**, a saved counterquestion may be used for the weak answer even if its expected concept cannot be mapped cleanly. If no suitable saved counterquestion is selected, a valid AI-generated follow-up may be used.
+4. A question that is itself a follow-up cannot create another follow-up. The interview also observes the question's per-parent limit and a maximum of three follow-ups across the session.
+5. Generated follow-ups are made easier: advanced becomes intermediate; other difficulty levels become beginner. The follow-up is stored as a session question with its own reference answer, rubric concepts, and parent-question link.
+
+The under-50 rule is a strict comparison: `49.99` is weak; `50` is not. A saved targeted counterquestion can still be asked for a score of 50–99 when a specific expected concept remains missing.
+
+### How the follow-up answer is graded
+
+A follow-up is a real question with its **own** `reference_answer` and `concepts` rubric. Its answer goes through the same submission, final-evaluation, exact-reference, keyword, evidence, and fallback rules as any other answer. It does not inherit the parent's final score.
+
+- A generated follow-up's one or two correctness factors receive equal weights.
+- A saved counterquestion inherits the weights and keywords of mapped missing concepts. If a weak answer allows an unmapped expected concept, the fallback rubric uses those expected names with no keyword aliases.
+- Therefore, a correct saved keyword in the follow-up answer can earn full credit even if the evaluator disagrees. A normalized exact match to the follow-up's saved reference answer earns 100.
+
+Example: a follow-up rubric has two equally weighted concepts. The answer matches one concept's keyword and misses the other, so it earns 50. If the entire answer matches the saved reference answer after normalization, it earns 100.
+
+### Follow-up verdict, recovery, and session score
+
+Follow-up scores are used to verify a weak original answer; they are **not averaged as additional questions** into the session score.
+
+For an original answer below 50:
+
+| Follow-up outcome | Original verdict | Recovered original score |
+|---|---|---:|
+| Follow-up score is 50 or higher | `knows_concept` | `min(100, original + 0.7 × follow-up)` |
+| Follow-up score is below 50 | `gap_confirmed` | No recovery |
+| No follow-up was asked | `not_verified` | No recovery |
+
+When the follow-up also scores below 50, a long original answer is labeled `unsupported` instead of `gap_confirmed` if it has at least 60 whitespace-separated words and its final correctness score is below 50.
+
+Examples:
+
+```text
+Original 30, follow-up 80:
+recovered = min(100, 30 + 0.7 × 80) = 86
+
+Original 45, follow-up 60:
+recovered = min(100, 45 + 0.7 × 60) = 87
+
+Original 45, follow-up 100:
+recovered = min(100, 45 + 0.7 × 100) = 100
+```
+
+The completed session score is the arithmetic mean of **original questions only**, substituting a recovered score where one exists. Thus, original scores 86 (recovered) and 80 produce a session score of 83. A follow-up to an original that scored 50 or more does not create a recovery verdict; its score remains visible on that follow-up answer but does not change the original-question average.
+
+### What changed from the earlier implementation
+
+The rubric-based design remains: concepts are weighted, the AI assesses each concept with evidence, and code—not the AI—calculates the numeric score. The fixes below changed how that design is applied:
+
+| Earlier behavior / defect | Current behavior |
+|---|---|
+| The submission endpoint could insert a saved counterquestion using the provisional keyword score, before AI evaluation completed. | Submission only saves the provisional score. Follow-up selection waits for final grading. |
+| A previously inserted counterquestion could remain even if final evaluation gave the original answer 100. | A final score of 100 always suppresses a follow-up. |
+| An exact reference answer could be under-scored if the rubric or AI verdict did not recognize it. | A normalized exact full-answer/reference match earns 100. |
+| A literal saved keyword could be contradicted by an AI `missing` verdict. | A saved keyword match earns that concept's full weight and cannot be reduced by the verdict. |
+| A correct answer to a follow-up could fail to earn its own rubric credit if the AI verdict disagreed. | Follow-ups use their own rubric and the same exact-reference and keyword overrides as original questions. |
+| A poor follow-up could appear not to affect a 100-point session because follow-ups are not separate items in the session average. | False follow-ups are prevented for correct originals; a valid follow-up can recover a weak original through the explicit recovery formula above. |
+
+These updates apply to newly evaluated answers. Previously completed sessions are not automatically rescored or have their saved follow-up rows removed.
+
+### Current implementation limitations
+
+- Literal keyword matching checks presence, not context or negation. A matching term in a false or negated sentence can receive full concept credit.
+- Deterministic matching does not stem words (`table` and `tables` are not automatically equivalent); add needed variants to keywords or rely on AI evidence evaluation.
+- Exact-reference credit requires the entire normalized answer to equal the entire normalized reference answer.
+- In fallback mode, unlisted paraphrases generally do not receive credit because the AI evaluator is unavailable.
+- A partial concept is included in `matched_concepts` because it earned non-zero credit; inspect the numeric score and the `missing_concepts` list together.
+
+For the implementation, see [`src/lib/scoring.ts`](src/lib/scoring.ts), [`src/lib/evaluateAnswer.ts`](src/lib/evaluateAnswer.ts), [`src/lib/followUps.ts`](src/lib/followUps.ts), [`src/lib/verification.ts`](src/lib/verification.ts), [`src/lib/completeSession.ts`](src/lib/completeSession.ts), and the answer routes under [`app/api/sessions`](app/api/sessions).
+
+## 0.7 Historical scoring examples (2026-11-19)
+
+These examples record the earlier review and are not a benchmark for every current rubric:
+
+| Question | Answer | Earlier result | Updated example result |
+|---|---|---:|---:|
+| How many bits are in an IPv4 address? | `thirty-two bits long` | 50 | 100 |
+| Default port for HTTP? | `port 443` (wrong) | 50 | 0 |
+| Git merge vs. rebase (3 points) | Paraphrase covering 2 points | — | 67 |
+
+The current algorithm may differ where the actual rubric weights, saved keywords, exact reference answer, or evidence differ.
 
 
-## 1. The problem (FYP committee objection)
+## 1. Historical problem: FYP committee objection
 
-Example from a completed session:
+The following example describes the earlier scoring implementation:
 
 | | |
 |---|---|
@@ -38,7 +249,7 @@ Example from a completed session:
 
 Session level: correctness 23%, semantic 67%.
 
-### Why the current algorithm is unfair
+### Why the earlier algorithm was unfair
 
 1. **Synonyms count as separate required facts.** "Layer 3" is another name for "Network layer". Requiring both makes the learner say the same thing twice.
 2. **Words from the question are required in the answer.** "routing" is part of the question. A correct, natural answer never repeats it.
@@ -46,7 +257,7 @@ Session level: correctness 23%, semantic 67%.
 
 Old code: `toCorrectWords` in `src/lib/scoring.ts` gives every word an equal share and no aliases, and the overall score blended correctness 50% and semantic 50%. Both issues are fixed by section 0.
 
-## 2. Proposed approach: one score from key points
+## 2. Historical proposal: one score from key points
 
 ### Step 1: rubric = key points, not words
 
@@ -69,8 +280,7 @@ Key point 3: router is the device that does it      → 33.3%
 Rules:
 - One key point = one fact. Synonyms go into aliases, not into new key points.
 - Words that already appear in the question are never required.
-- **Weights are always equal: each key point gets `100 / number of key points`.** The admin never types a weight or ranks key points. This matches what admin banks already do today (`toCorrectWords` in `src/lib/scoring.ts`).
-~
+- **In the proposal, weights are equal: each key point gets `100 / number of key points`.** The admin never types a weight or ranks key points. This matches what admin banks already do today (`toCorrectWords` in `src/lib/scoring.ts`), but current structured rubrics may supply unequal weights as described in section 0.
 ### Step 2: the LLM checks each key point and does not pick a 0–100 number
 
 For each key point the LLM returns:
@@ -159,7 +369,7 @@ Explanation quality (e.g. "Good", "Needs more detail") is shown as feedback but 
 | Network layer (aliases: Layer 3, L3) | covered | "network layer" | 100 |
 | **Score** | | | **100** |
 
-## 3. Answers for the committee
+## 3. Historical answers for the committee
 
 > **Overall:** The LLM only reads the answer and finds evidence for each rubric point. It never sets the number. The score is deterministic arithmetic over those findings, every "covered" verdict must quote the learner's own words, and if the LLM fails the system falls back to keyword matching.
 
@@ -176,7 +386,7 @@ Explanation quality (e.g. "Good", "Needs more detail") is shown as feedback but 
 | "What if the learner writes extra wrong facts?" | There is no penalty, so they do not lower the score. The LLM points them out in the feedback instead. |
 | "How do you know the scores are fair?" | Grade 30–50 answers by hand, run them through the system, and report how often the two agree. One table like this in the testing chapter is strong evidence. |
 
-## 4. What implementation touched
+## 4. Historical implementation checklist at proposal stage
 
 | Area | Change | Status |
 |---|---|---|

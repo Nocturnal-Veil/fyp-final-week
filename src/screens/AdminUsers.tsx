@@ -50,7 +50,7 @@ export default function AdminUsers({ initialFilter }: { initialFilter?: string }
     const result = await response.json()
     setBusy(''); setPendingDelete(null)
     if (!response.ok) setError(result.error ?? 'Could not delete users.')
-    else setMessage(`Deleted ${result.deleted.length} account${result.deleted.length === 1 ? '' : 's'} and their uploaded PDFs.`)
+    else setMessage(`Deleted ${result.deleted.length} account${result.deleted.length === 1 ? '' : 's'} and their uploaded PDFs and reported videos.`)
     await load()
   }
 
@@ -98,7 +98,7 @@ export default function AdminUsers({ initialFilter }: { initialFilter?: string }
     {pendingDelete && <ConfirmModal
       title={pendingDelete.length === 1 ? 'Delete this account?' : `Delete ${pendingDelete.length} inactive accounts?`}
       body={<>
-        <p className="mb-3">This permanently deletes the account{pendingDelete.length === 1 ? '' : 's'}, all interview history, and every uploaded PDF. This can’t be undone.</p>
+        <p className="mb-3">This permanently deletes the account{pendingDelete.length === 1 ? '' : 's'}, all interview history, uploaded PDFs, and reported videos. This can’t be undone.</p>
         <ul className="max-h-40 overflow-y-auto space-y-1">{pendingDelete.map((user) => <li key={user.id} style={{ color: colors.navy }}>• {user.name || user.email} <span style={{ color: colors.muted }}>— last active {formatDate(user.lastActive)}</span></li>)}</ul>
       </>}
       confirmLabel={pendingDelete.length === 1 ? 'Delete account' : `Delete ${pendingDelete.length} accounts`}

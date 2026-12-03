@@ -2,7 +2,11 @@
 
 ## PDF RAG setup
 
-Apply the Supabase migrations in numeric order, including `005_document_rag.sql`. The migration enables pgvector, creates the private `documents` storage bucket, and adds the document/chunk tables and similarity function.
+Apply every Supabase migration in `supabase/migrations/` in numeric order. Curated practice reads the DevOps, Web Developer, AI Engineer, System Design, and QA Engineer bank tables directly; Computer Networks is intentionally excluded and untouched. `014_session_question_snapshots.sql` stores per-session question snapshots so `bigint` bank IDs work safely for answers and history; `015_fix_counterquestion_insertion.sql` fixes bank counterquestion insertion; and `016_interview_video_reports.sql` creates private storage and report metadata for recordings users choose to share with admins. The legacy `public.questions` table is still used by document-generated questions and some admin routes.
+
+`005_document_rag.sql` enables pgvector, creates the private `documents` storage bucket, and adds the document/chunk tables and similarity function. Apply migrations `011` through `013` as well for the latest answer and question-bank schema.
+
+Interview videos remain in the user's browser unless they choose **Report to admin** from Practice History. Submitting a report uploads that selected video to the private `interview-video-reports` bucket and shares the session report and transcript with admins.
 
 Set the variables in `.env.local` from `.env.example`. `OPENROUTER_EMBEDDING_MODEL` defaults to `openai/text-embedding-3-small`; the configured OpenRouter account must support the embeddings endpoint and return 1536-dimensional vectors.
 

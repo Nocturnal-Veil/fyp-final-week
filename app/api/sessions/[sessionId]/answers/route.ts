@@ -4,7 +4,6 @@ import { badRequest, routeError } from '@/lib/route-response'
 import { scoreCorrectness } from '@/lib/scoring'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { tryCompleteSession } from '@/lib/completeSession'
-import { insertFollowUpForParent, storedFollowUp } from '@/lib/followUps'
 
 type Context = { params: Promise<{ sessionId: string }> }
 
@@ -42,13 +41,14 @@ export async function POST(request: NextRequest, { params }: Context) {
     if (!session.question_ids.includes(questionId)) return badRequest('This question is not part of the session.')
 
     const { data: question, error: questionError } = await admin
-      .from('questions')
-      .select('id, topic_id, document_id, difficulty, parent_question_id, concepts, counterquestion_text, followup_expected_concepts, max_counterquestions')
+      .from('interview_session_questions')
+      .select('id, session_id, source_bank, topic_id, document_id, difficulty, parent_question_id, concepts, reference_answer, counterquestion_text, followup_expected_concepts, max_counterquestions')
       .eq('id', questionId)
+      .eq('session_id', session.id)
       .single()
     if (questionError) throw questionError
 
-    const correctness = scoreCorrectness(answer ?? '', question.concepts)
+    const correctness = scoreCorrectness(answer ?? '', question.concepts, question.reference_answer)
     const { error: answerError } = await admin.from('session_answers').insert({
       session_id: session.id,
       question_id: questionId,
@@ -74,22 +74,8 @@ export async function POST(request: NextRequest, { params }: Context) {
       throw answerError
     }
 
-    let followUpAdded = false
-    if (!skip && !question.parent_question_id) {
-      const savedFollowUp = storedFollowUp(question, correctness.missing, correctness.score < 50)
-      if (savedFollowUp) {
-        followUpAdded = await insertFollowUpForParent(
-          admin,
-          session,
-          question,
-          savedFollowUp,
-          user.id,
-        )
-      }
-    }
-
     const completion = skip ? await tryCompleteSession(admin, session.id) : undefined
-    return NextResponse.json({ saved: true, skipped: Boolean(skip), correctness, followUpAdded, ...completion })
+    return NextResponse.json({ saved: true, skipped: Boolean(skip), correctness, followUpAdded: false, ...completion })
   } catch (error) {
     return routeError(error)
   }

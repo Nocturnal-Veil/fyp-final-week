@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useEffect, useMemo, useState } from 'react'
 import { parseConcepts } from '@/lib/scoring'
+import { categoryCoverageStatus } from '@/lib/categoryCoverage'
 
 type Verdict = 'knows_concept' | 'gap_confirmed' | 'unsupported' | 'not_verified'
 type Answer = {
@@ -56,7 +57,7 @@ function specificAdvice(primary: Answer | undefined, missing: string[]) {
     : 'State the main idea first, then support it with the relevant steps or a concrete example.'
 }
 
-function CoverageChart({ areas }: { areas: Area[] }) {
+function CoverageChart({ areas }: { areas: CategoryArea[] }) {
   const covered = areas.filter((area) => area.status === 'covered').length
   const partial = areas.filter((area) => area.status === 'partial').length
   const needsWork = areas.length - covered - partial
@@ -67,8 +68,8 @@ function CoverageChart({ areas }: { areas: Area[] }) {
     ? `conic-gradient(${colors.green} 0 ${a}%, #f0bd4a ${a}% ${b}%, ${colors.red} ${b}% 100%)`
     : '#e7eaf1'
   return <div className="flex flex-col sm:flex-row items-center gap-6">
-    <div aria-label={`${covered} concepts covered, ${partial} partial, ${needsWork} needing work`} role="img" className="relative w-40 h-40 rounded-full shrink-0" style={{ background: gradient }}>
-      <div className="absolute rounded-full inset-5 bg-white flex flex-col items-center justify-center"><strong className="text-3xl" style={{ color: colors.navy }}>{areas.length ? Math.round((covered + partial * 0.5) / total * 100) : 0}%</strong><span className="text-xs" style={{ color: colors.muted }}>rubric coverage</span></div>
+    <div aria-label={`${covered} categories covered, ${partial} partial, ${needsWork} needing work`} role="img" className="relative w-40 h-40 rounded-full shrink-0" style={{ background: gradient }}>
+      <div className="absolute rounded-full inset-5 bg-white flex flex-col items-center justify-center"><strong className="text-3xl" style={{ color: colors.navy }}>{areas.length ? Math.round((covered + partial * 0.5) / total * 100) : 0}%</strong><span className="text-xs" style={{ color: colors.muted }}>category coverage</span></div>
     </div>
     <div className="space-y-3 w-full">
       {[[colors.green, 'Covered'], ['#f0bd4a', 'Partially covered'], [colors.red, 'Needs work']].map(([color, label]) => <div key={String(label)} className="flex items-center text-sm"><span className="flex items-center gap-2" style={{ color: colors.navy }}><i className="w-3 h-3 rounded-full" style={{ background: String(color) }} />{label}</span></div>)}
@@ -132,40 +133,21 @@ export default function FeedbackScreen() {
     return result
   }, [originals, followupsByParent, answerByQuestion])
   const categoryAreas = useMemo(() => {
-    const categories = new Map<string, { name: string; conceptStatuses: Area['status'][] }>()
+    const categories = new Map<string, { name: string; scores: Array<number | null> }>()
     for (const question of originals) {
       const name = question.category?.trim() || 'Uncategorized'
       const key = name.toLocaleLowerCase()
-      const category = categories.get(key) ?? { name, conceptStatuses: [] }
+      const category = categories.get(key) ?? { name, scores: [] }
       categories.set(key, category)
-
-      const linked = [question, ...(followupsByParent.get(question.id) ?? [])]
-      const answers = linked.map((item) => answerByQuestion.get(item.id)).filter((answer): answer is Answer => Boolean(answer))
-      const matched = new Set(answers.flatMap((answer) => answer.matched_concepts ?? []).map((value) => value.trim().toLocaleLowerCase()))
-      const missing = new Set(answers.flatMap((answer) => answer.missing_concepts ?? []).map((value) => value.trim().toLocaleLowerCase()))
-      const concepts = [...new Map(parseConcepts(question.concepts).map((concept) => [concept.name.trim().toLocaleLowerCase(), concept])).values()]
-
-      if (concepts.length) {
-        for (const concept of concepts) {
-          const conceptKey = concept.name.trim().toLocaleLowerCase()
-          category.conceptStatuses.push(matched.has(conceptKey) ? 'covered' : missing.has(conceptKey) || !answers.length ? 'needs-work' : 'partial')
-        }
-      } else {
-        const score = answers.find((answer) => !answer.question_id || answer.question_id === question.id)?.recovered_score ??
-          answerByQuestion.get(question.id)?.recovered_score ?? answerByQuestion.get(question.id)?.overall_score
-        category.conceptStatuses.push(score == null ? 'needs-work' : Number(score) >= 80 ? 'covered' : Number(score) >= 50 ? 'partial' : 'needs-work')
-      }
+      const answer = answerByQuestion.get(question.id)
+      category.scores.push(answer?.recovered_score ?? answer?.overall_score ?? null)
     }
 
-    return [...categories.values()].map(({ name, conceptStatuses }): CategoryArea => ({
+    return [...categories.values()].map(({ name, scores }): CategoryArea => ({
       name,
-      status: conceptStatuses.length && conceptStatuses.every((status) => status === 'covered')
-        ? 'covered'
-        : conceptStatuses.some((status) => status === 'covered' || status === 'partial')
-          ? 'partial'
-          : 'needs-work',
+      status: categoryCoverageStatus(scores),
     }))
-  }, [originals, followupsByParent, answerByQuestion])
+  }, [originals, answerByQuestion])
   const weakQuestions = originals.map((question) => {
     const primary = answerByQuestion.get(question.id)
     const followups = (followupsByParent.get(question.id) ?? []).map((item) => answerByQuestion.get(item.id)).filter((item): item is Answer => Boolean(item))
@@ -199,26 +181,26 @@ export default function FeedbackScreen() {
       addText('Auxilio AI · Interview report', 18, true)
       addText(`${session.topic.name} · ${new Date(session.started_at).toLocaleString()}`)
       addText(`Overall: ${session.overall_score == null ? 'Not available' : `${Math.round(session.overall_score)}%`} · ${originals.length} main questions · ${session.questions.length - originals.length} follow-ups`)
-      y += 3; addText('Coverage', 14, true)
-      addText(`Covered: ${areas.filter((item) => item.status === 'covered').length} · Partial: ${areas.filter((item) => item.status === 'partial').length} · Needs work: ${areas.filter((item) => item.status === 'needs-work').length}`)
+      y += 3; addText('Question-bank category coverage', 14, true)
+      addText(`Covered: ${categoryAreas.filter((item) => item.status === 'covered').length} · Partial: ${categoryAreas.filter((item) => item.status === 'partial').length} · Needs work: ${categoryAreas.filter((item) => item.status === 'needs-work').length}`)
       y += 2; addText('Question-bank categories', 12, true)
       for (const [status, label] of [['covered', 'Covered'], ['partial', 'Partially covered'], ['needs-work', 'Needs work']] as const) {
         const names = categoryAreas.filter((item) => item.status === status).map((item) => item.name)
         addText(`${label}: ${names.length ? names.join(', ') : 'None'}`)
       }
-      if (areas.length) {
+      if (categoryAreas.length) {
         const canvas = document.createElement('canvas')
         canvas.width = 240; canvas.height = 240
         const context = canvas.getContext('2d')
         if (context) {
           const slices = [
-            { count: areas.filter((item) => item.status === 'covered').length, color: colors.green },
-            { count: areas.filter((item) => item.status === 'partial').length, color: '#f0bd4a' },
-            { count: areas.filter((item) => item.status === 'needs-work').length, color: colors.red },
+            { count: categoryAreas.filter((item) => item.status === 'covered').length, color: colors.green },
+            { count: categoryAreas.filter((item) => item.status === 'partial').length, color: '#f0bd4a' },
+            { count: categoryAreas.filter((item) => item.status === 'needs-work').length, color: colors.red },
           ].filter((slice) => slice.count > 0)
           let start = -Math.PI / 2
           for (const slice of slices) {
-            const end = start + slice.count / areas.length * Math.PI * 2
+            const end = start + slice.count / categoryAreas.length * Math.PI * 2
             context.beginPath(); context.moveTo(120, 120); context.arc(120, 120, 112, start, end); context.closePath(); context.fillStyle = slice.color; context.fill()
             start = end
           }
@@ -227,6 +209,8 @@ export default function FeedbackScreen() {
           y += 46
         }
       }
+      if (areas.length) y += 3
+      addText('Rubric concepts', 12, true)
       for (const area of areas) addText(`${area.status === 'covered' ? 'Covered' : area.status === 'partial' ? 'Partial' : 'Needs work'}: ${area.name}`)
       y += 3; addText('Weak areas and tips', 14, true)
       if (!weakQuestions.length) addText('No clear weak areas were recorded in this session.')
@@ -260,7 +244,7 @@ export default function FeedbackScreen() {
       </div>
 
       {tab === 'report' ? <div className="space-y-6">
-        <section className="rounded-3xl bg-white p-6 md:p-8 shadow-sm"><h2 className="text-xl font-bold mb-5" style={{ color: colors.navy }}>Areas covered</h2><CoverageChart areas={areas} />
+        <section className="rounded-3xl bg-white p-6 md:p-8 shadow-sm"><h2 className="text-xl font-bold mb-5" style={{ color: colors.navy }}>Question-bank category coverage</h2><CoverageChart areas={categoryAreas} />
           <div className="mt-8 border-t pt-6" style={{ borderColor: 'rgba(17,53,139,0.1)' }}>
             <h3 className="font-bold mb-4" style={{ color: colors.navy }}>Question-bank categories</h3>
             <div className="grid md:grid-cols-3 gap-4">

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/lib/api-auth'
 import { routeError } from '@/lib/route-response'
 import { createAdminClient } from '@/lib/supabase-admin'
-import { QUESTION_BANKS, getQuestionBank, syncQuestionBank } from '@/lib/questionBanks'
+import { QUESTION_BANKS, getQuestionBank, readQuestionBank } from '@/lib/questionBanks'
 
 export async function GET(request: NextRequest) {
   try {
@@ -15,42 +15,29 @@ export async function GET(request: NextRequest) {
     }
 
     const admin = createAdminClient()
-    if (bankSlug) {
-      const bank = getQuestionBank(bankSlug)
-      if (!bank) return NextResponse.json({ error: 'Choose a valid question bank.' }, { status: 400 })
-      const synced = await syncQuestionBank(admin, bank.slug)
-      let query = admin.from('questions').select('id', { count: 'exact', head: true })
-        .eq('source_bank', bank.slug).eq('is_active', true)
-      if (difficulty !== 'mixed') query = query.eq('difficulty', difficulty)
-      const { count, error } = await query
+    let selectedBank = getQuestionBank(bankSlug)
+    if (topicId && !selectedBank) {
+      const { data: topic, error } = await admin.from('topics').select('name').eq('id', topicId).maybeSingle()
       if (error) throw error
-      return NextResponse.json({ count: count ?? synced.count })
+      selectedBank = QUESTION_BANKS.find((bank) => bank.name.toLowerCase() === topic?.name.toLowerCase()) ?? null
     }
-
-    if (topicId) {
-      let query = admin.from('questions').select('id', { count: 'exact', head: true }).eq('topic_id', topicId).eq('is_active', true)
-      if (difficulty !== 'mixed') query = query.eq('difficulty', difficulty)
-      const { count, error } = await query
-      if (error) throw error
-      return NextResponse.json({ count: count ?? 0 })
+    if (bankSlug && !selectedBank) return NextResponse.json({ error: 'Choose a valid question bank.' }, { status: 400 })
+    if (selectedBank) {
+      const { questions } = await readQuestionBank(admin, selectedBank.slug)
+      const count = difficulty === 'mixed'
+        ? questions.length
+        : questions.filter((question) => question.difficulty === difficulty).length
+      return NextResponse.json({ count })
     }
+    if (topicId) return NextResponse.json({ count: 0 })
 
-    const { data: questions, error: questionsError } = await admin.from('questions').select('topic_id, document_id').eq('is_active', true)
-    if (questionsError) throw questionsError
-    const curatedTopicIds = [...new Set((questions ?? []).filter((question) => !question.document_id).map((question) => question.topic_id))]
-    const { data, error } = curatedTopicIds.length
-      ? await admin.from('topics').select('id, name, description').in('id', curatedTopicIds).order('name')
-      : { data: [], error: null }
-    if (error) throw error
-    const bankNames = new Set(QUESTION_BANKS.map((bank) => bank.name.toLowerCase()))
-    const existingTopics = (data ?? []).filter((topic) => !bankNames.has(topic.name.toLowerCase()))
     const bankCards = QUESTION_BANKS.map((bank) => ({
       id: `bank:${bank.slug}`,
       name: bank.name,
       description: bank.description,
       bankSlug: bank.slug,
     }))
-    return NextResponse.json({ topics: [...existingTopics, ...bankCards] })
+    return NextResponse.json({ topics: bankCards })
   } catch (error) {
     return routeError(error)
   }
