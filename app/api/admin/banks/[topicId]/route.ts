@@ -22,7 +22,7 @@ export async function GET(_request: NextRequest, { params }: Context) {
     if (!bank) return notFound()
     const { data: questions, error } = await createAdminClient()
       .from('questions')
-      .select('id, difficulty, prompt, reference_answer, concepts, is_active, created_at')
+      .select('id, category, competency, difficulty, prompt, reference_answer, evaluation_criteria, counterquestion_text, followup_expected_concepts, max_counterquestions, concepts, is_active, created_at')
       .eq('topic_id', topicId)
       .is('document_id', null)
       .is('parent_question_id', null)

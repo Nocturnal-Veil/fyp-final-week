@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseConcepts, scoreCorrectness, scoreFromPoints, toCorrectWords } from './scoring'
+import { parseConcepts, scoreCorrectness, scoreFromPoints, uniqueConcepts } from './scoring'
 
 describe('parseConcepts()', () => {
   it('returns [] for a non-array value', () => expect(parseConcepts('TCP')).toEqual([]))
@@ -13,14 +13,15 @@ describe('parseConcepts()', () => {
   })
 })
 
-describe('toCorrectWords()', () => {
-  it('gives each of 4 distinct words 25 points', () => {
-    expect(toCorrectWords([{ name: 'router' }, { name: 'switch' }, { name: 'hub' }, { name: 'bridge' }]).map((c) => c.weight)).toEqual([25, 25, 25, 25])
+describe('uniqueConcepts()', () => {
+  it('keeps keywords and weights', () => {
+    const point = { name: 'linear history', keywords: ['linear commit history'], weight: 2 }
+    expect(uniqueConcepts([point])).toEqual([point])
   })
   it('removes duplicates that differ only in case/punctuation', () => {
-    expect(toCorrectWords([{ name: 'IP-Address' }, { name: 'ip address' }, { name: 'subnet' }]).map((c) => c.name)).toEqual(['IP-Address', 'subnet'])
+    expect(uniqueConcepts([{ name: 'IP-Address' }, { name: 'ip address' }, { name: 'subnet' }]).map((c) => c.name)).toEqual(['IP-Address', 'subnet'])
   })
-  it('returns [] when every name is blank', () => expect(toCorrectWords([{ name: '  ' }])).toEqual([]))
+  it('returns [] when every name is blank', () => expect(uniqueConcepts([{ name: '  ' }])).toEqual([]))
 })
 
 describe('scoreCorrectness()', () => {
@@ -95,5 +96,23 @@ describe('scoreFromPoints()', () => {
       'Transmission Control Protocol.',
       'Transmission Control Protocol',
     )).toEqual({ score: 100, matched: ['Reliable delivery'], missing: [] })
+  })
+})
+
+describe('terms that repeat the question', () => {
+  const prompt = 'Explain binary search and its preconditions.'
+  const concepts = [{ name: 'binary search', weight: 1 }, { name: 'logarithmic time', keywords: ['O(log n)'], weight: 1 }]
+  it('do not earn instant keyword credit for echoing the question', () => {
+    expect(scoreCorrectness('Binary search is a search.', concepts, null, prompt).score).toBe(0)
+  })
+  it('still let other keywords match', () => {
+    expect(scoreCorrectness('It runs in O(log n).', concepts, null, prompt)).toMatchObject({ score: 50, matched: ['logarithmic time'] })
+  })
+  it('can be earned through an AI verdict with a real quote', () => {
+    expect(scoreFromPoints(concepts, [{ name: 'binary search', status: 'covered', evidence: 'halves the sorted range each step' }],
+      'Binary search halves the sorted range each step.', null, prompt).score).toBe(50)
+  })
+  it('get no credit from the AI without evidence', () => {
+    expect(scoreFromPoints(concepts, [{ name: 'binary search', status: 'missing', evidence: '' }], 'Binary search.', null, prompt).score).toBe(0)
   })
 })

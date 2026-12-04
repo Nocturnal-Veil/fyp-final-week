@@ -13,6 +13,14 @@ export function reuseCount(requested: number, available: number) {
   return Math.max(0, Math.min(available, Math.floor(requested / 2)))
 }
 
+const plain = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+
+/** True when a generated question's source quote really appears in the excerpts (case and punctuation ignored). */
+export function quoteInExcerpts(quote: string, excerptText: string) {
+  const needle = plain(quote)
+  return needle.length >= 20 && ` ${plain(excerptText)} `.includes(` ${needle} `)
+}
+
 /** k indexes spread evenly over 0..total-1, so sampled text sections cover the whole document. */
 export function evenlySpacedIndexes(total: number, k: number) {
   const count = Math.min(total, Math.max(0, k))

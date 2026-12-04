@@ -118,7 +118,9 @@ export async function POST(request: NextRequest) {
     if (!sourceBankSlug) {
       let query = admin.from('questions')
         .select('id, topic_id, document_id, difficulty, prompt, reference_answer, concepts, category, evaluation_criteria, counterquestion_text, followup_expected_concepts, max_counterquestions')
-        .eq('topic_id', topicId).eq('is_active', true)
+        .eq('topic_id', topicId).eq('is_active', true).is('parent_question_id', null)
+      // Without a document only admin-bank questions qualify, never another user's PDF questions.
+      if (!body.documentId) query = query.is('document_id', null)
       if (difficulty !== 'mixed') query = query.eq('difficulty', difficulty)
       if (body.questionIds?.length) query = query.in('id', body.questionIds)
       const { data, error } = await query

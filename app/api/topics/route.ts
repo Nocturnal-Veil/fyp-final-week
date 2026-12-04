@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireUser } from '@/lib/api-auth'
 import { routeError } from '@/lib/route-response'
 import { createAdminClient } from '@/lib/supabase-admin'
+import { GENERATED_TOPIC_DESCRIPTION } from '@/lib/adminData'
 import { QUESTION_BANKS, getQuestionBank, readQuestionBank } from '@/lib/questionBanks'
 
 export async function GET(request: NextRequest) {
@@ -29,7 +30,15 @@ export async function GET(request: NextRequest) {
         : questions.filter((question) => question.difficulty === difficulty).length
       return NextResponse.json({ count })
     }
-    if (topicId) return NextResponse.json({ count: 0 })
+    if (topicId) {
+      // Admin-created bank: active questions that are not PDF-generated and not follow-ups.
+      let query = admin.from('questions').select('id', { count: 'exact', head: true })
+        .eq('topic_id', topicId).eq('is_active', true).is('document_id', null).is('parent_question_id', null)
+      if (difficulty !== 'mixed') query = query.eq('difficulty', difficulty)
+      const { count, error } = await query
+      if (error) throw error
+      return NextResponse.json({ count: count ?? 0 })
+    }
 
     const bankCards = QUESTION_BANKS.map((bank) => ({
       id: `bank:${bank.slug}`,
@@ -37,7 +46,18 @@ export async function GET(request: NextRequest) {
       description: bank.description,
       bankSlug: bank.slug,
     }))
-    return NextResponse.json({ topics: bankCards })
+    const [{ data: topics, error: topicsError }, { data: questions, error: questionsError }] = await Promise.all([
+      admin.from('topics').select('id, name, description').order('name'),
+      admin.from('questions').select('topic_id').eq('is_active', true).is('document_id', null).is('parent_question_id', null),
+    ])
+    if (topicsError) throw topicsError
+    if (questionsError) throw questionsError
+    const withQuestions = new Set((questions ?? []).map((question) => question.topic_id))
+    const builtInNames = new Set(QUESTION_BANKS.map((bank) => bank.name.toLowerCase()))
+    const adminCards = (topics ?? [])
+      .filter((topic) => withQuestions.has(topic.id) && topic.description !== GENERATED_TOPIC_DESCRIPTION && !builtInNames.has(topic.name.toLowerCase()))
+      .map((topic) => ({ id: topic.id, name: topic.name, description: topic.description }))
+    return NextResponse.json({ topics: [...bankCards, ...adminCards] })
   } catch (error) {
     return routeError(error)
   }

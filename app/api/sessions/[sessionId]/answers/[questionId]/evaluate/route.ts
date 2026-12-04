@@ -12,10 +12,13 @@ type Context = { params: Promise<{ sessionId: string; questionId: string }> }
 
 // Evaluates one saved answer, adds a verification follow-up when it is weak,
 // then completes the session if nothing is left to answer or evaluate.
-export async function POST(_request: NextRequest, { params }: Context) {
+export async function POST(request: NextRequest, { params }: Context) {
   try {
     const user = await requireUser()
     const { sessionId, questionId } = await params
+    // Optional Whisper transcript of a voice answer, recorded in the background by the browser.
+    const body = await request.json().catch(() => null) as { transcript?: unknown } | null
+    const transcript = typeof body?.transcript === 'string' ? body.transcript.trim().slice(0, 8000) : ''
     const admin = createAdminClient()
     const { data: session, error: sessionError } = await admin
       .from('interview_sessions')
@@ -28,7 +31,7 @@ export async function POST(_request: NextRequest, { params }: Context) {
 
     const { data: answer, error: answerError } = await admin
       .from('session_answers')
-      .select('id, answer_text, missing_concepts, evaluation_status')
+      .select('id, answer_text, missing_concepts, evaluation_status, voice_metadata')
       .eq('session_id', session.id)
       .eq('question_id', questionId)
       .maybeSingle()
@@ -67,6 +70,8 @@ export async function POST(_request: NextRequest, { params }: Context) {
         (followUpCount ?? 0) < MAX_FOLLOW_UPS && (parentFollowUpCount ?? 0) < parentCap
       const easier = easierDifficulty(question.difficulty)
 
+      // Quotes and keywords may come from either the typed/browser text or the Whisper transcript.
+      const scoredText = transcript ? `${answer.answer_text}\n${transcript}` : answer.answer_text
       let update: Record<string, unknown>
       let followUp = null
       try {
@@ -77,9 +82,10 @@ export async function POST(_request: NextRequest, { params }: Context) {
           concepts: question.concepts,
           evaluationCriteria: question.evaluation_criteria,
           answer: answer.answer_text,
+          ...(transcript ? { spokenAnswer: transcript } : {}),
         }, canFollowUp, easier)
         // The evaluator handles paraphrases; saved keywords and exact references retain full credit.
-        const rubric = scoreFromPoints(question.concepts, evaluation.points, answer.answer_text, question.reference_answer)
+        const rubric = scoreFromPoints(question.concepts, evaluation.points, scoredText, question.reference_answer, question.prompt)
         const overall = rubric.score
         update = {
           correctness_score: overall,
@@ -95,7 +101,7 @@ export async function POST(_request: NextRequest, { params }: Context) {
         if (canFollowUp) followUp = selectFollowUp(question, rubric.missing, overall, evaluation.followUp)
       } catch (error) {
         console.error('[evaluate] LLM evaluation failed; using correctness-only fallback', error)
-        const fallback = scoreCorrectness(answer.answer_text, question.concepts, question.reference_answer)
+        const fallback = scoreCorrectness(scoredText, question.concepts, question.reference_answer, question.prompt)
         update = {
           correctness_score: fallback.score,
           overall_score: fallback.score,
@@ -106,6 +112,11 @@ export async function POST(_request: NextRequest, { params }: Context) {
           evaluation_status: 'fallback',
         }
         if (canFollowUp) followUp = selectFollowUp(question, fallback.missing, fallback.score)
+      }
+
+      if (transcript) {
+        const metadata = answer.voice_metadata && typeof answer.voice_metadata === 'object' ? answer.voice_metadata : {}
+        update.voice_metadata = { ...metadata, whisperTranscript: transcript }
       }
 
       const { data: claimed, error: updateError } = await admin

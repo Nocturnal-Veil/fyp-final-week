@@ -123,6 +123,17 @@ export default function InterviewScreen({
 
   const recordingStartedAt = useRef(0)
 
+  // Browser SpeechRecognition (Chrome/Edge) for live preview; Whisper still gives the final text.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const speech = useRef<any>(null)
+
+  const baseAnswer = useRef("")
+
+  const liveSpeechUsed = useRef(false)
+
+  // Background Whisper transcripts per question, sent with that answer's AI evaluation.
+  const whisperTexts = useRef(new Map<string, Promise<string>[]>())
+
   // One microphone stream for the whole interview, so permission is asked once.
   const micStream = useRef<MediaStream | null>(null)
 
@@ -386,9 +397,19 @@ export default function InterviewScreen({
     setEvaluationError("")
 
     try {
+      const transcripts = await Promise.all(whisperTexts.current.get(questionId) ?? [])
+
+      whisperTexts.current.delete(questionId)
+
+      const transcript = transcripts.join(" ").trim()
+
       const response = await fetch(
         `/api/sessions/${sessionId}/answers/${questionId}/evaluate`,
-        { method: "POST" },
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(transcript ? { transcript } : {}),
+        },
       )
 
       const result = await readJsonResponse(response)
@@ -402,7 +423,7 @@ export default function InterviewScreen({
         return
       }
 
-      // The follow-up is inserted after the question on screen, so the current draft is untouched.
+      // Follow-ups are appended to the end of the interview, so the current draft is untouched.
       if (result.followUpAdded) await refreshSession()
     } catch (evaluateError) {
       requestedEvaluations.current.delete(questionId)
@@ -458,12 +479,28 @@ export default function InterviewScreen({
       return
     }
 
-    if (skip && recorder.current?.state === "recording") {
-      recorder.current.onstop = null
-      recorder.current.stop()
-      chunks.current = []
-      setVoiceState("idle")
+    // Stop an active recording first, so its live text cannot leak into the next question.
+    if (recorder.current?.state === "recording") {
+      const instance = recorder.current
+      // Without live speech, Whisper would fill the box after it is cleared, so that audio is discarded.
+      if (skip || !liveSpeechUsed.current) {
+        stopLiveSpeech()
+        instance.onstop = null
+        instance.stop()
+        chunks.current = []
+        setVoiceState("idle")
+      } else {
+        // onstop (set earlier) runs before this listener and queues the Whisper request.
+        await new Promise((resolve) => {
+          instance.addEventListener("stop", resolve, { once: true })
+          stopRecording()
+        })
+      }
     }
+
+    baseAnswer.current = ""
+
+    if (skip) whisperTexts.current.delete(current.id)
 
     setSubmitting(true)
 
@@ -518,35 +555,38 @@ export default function InterviewScreen({
     }
   }
 
-  const transcribe = async (instance: MediaRecorder) => {
-    setVoiceState("transcribing")
-
+  const requestWhisper = async (audio: Blob) => {
     const form = new FormData()
 
-    form.append(
-      "audio",
-      new Blob(chunks.current, { type: instance.mimeType || "audio/webm" }),
-      "answer.webm",
-    )
+    form.append("audio", audio, "answer.webm")
+
+    const response = await fetch("/api/speech/transcribe", {
+      method: "POST",
+      body: form,
+    })
+
+    const result = (await readJsonResponse(response)) as { text?: string; error?: string }
+
+    if (!response.ok)
+      throw new Error(
+        result.error ??
+          "Whisper service unavailable. Try again or type your answer.",
+      )
+
+    return result.text?.trim() ?? ""
+  }
+
+  // Only for browsers without live speech recognition: Whisper fills the answer box.
+  const transcribe = async (audio: Blob) => {
+    setVoiceState("transcribing")
 
     try {
-      const response = await fetch("/api/speech/transcribe", {
-        method: "POST",
-        body: form,
-      })
+      const text = await requestWhisper(audio)
 
-      const result = (await readJsonResponse(response)) as { text?: string; error?: string }
-
-      if (!response.ok)
-        throw new Error(
-          result.error ??
-            "Whisper service unavailable. Try again or type your answer.",
-        )
-
-      if (!result.text?.trim())
+      if (!text)
         throw new Error("Transcription returned no text. Try recording again.")
 
-      setAnswer((currentAnswer) => `${currentAnswer} ${result.text}`.trim())
+      setAnswer(`${baseAnswer.current} ${text}`.trim())
 
       setAnswerSource("voice")
 
@@ -562,7 +602,56 @@ export default function InterviewScreen({
     }
   }
 
+  const stopLiveSpeech = () => {
+    if (!speech.current) return
+    speech.current.onend = null
+    speech.current.onresult = null
+    speech.current.stop()
+    speech.current = null
+  }
+
+  const startLiveSpeech = () => {
+    const SpeechRecognitionCtor =
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition
+    if (!SpeechRecognitionCtor) return
+
+    const recognition = new SpeechRecognitionCtor()
+    recognition.continuous = true
+    recognition.interimResults = true
+    recognition.lang = "en-US"
+
+    let committed = ""
+    let live = ""
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    recognition.onresult = (event: any) => {
+      live = Array.from(event.results as ArrayLike<{ 0: { transcript: string } }>)
+        .map((result) => result[0].transcript)
+        .join("")
+      setAnswer(`${baseAnswer.current} ${committed} ${live}`.replace(/\s+/g, " ").trim())
+    }
+
+    // Chrome ends recognition after a pause; restart while still recording.
+    recognition.onend = () => {
+      if (recorder.current?.state !== "recording") return
+      committed = `${committed} ${live}`
+      live = ""
+      try {
+        recognition.start()
+      } catch {}
+    }
+
+    recognition.onerror = () => {}
+
+    try {
+      recognition.start()
+      speech.current = recognition
+    } catch {}
+  }
+
   const stopRecording = () => {
+    stopLiveSpeech()
     recorder.current?.stop()
 
     setRecordingSeconds(
@@ -597,8 +686,21 @@ export default function InterviewScreen({
         if (event.data.size) chunks.current.push(event.data)
       }
 
-      instance.onstop = async () => {
-        await transcribe(instance)
+      const questionId = current?.id ?? ""
+
+      instance.onstop = () => {
+        const audio = new Blob(chunks.current, { type: instance.mimeType || "audio/webm" })
+
+        if (!liveSpeechUsed.current) return void transcribe(audio)
+
+        // Live browser text stays in the box; Whisper runs in the background and goes to the AI evaluation.
+        const queued = whisperTexts.current.get(questionId) ?? []
+        whisperTexts.current.set(questionId, [
+          ...queued,
+          requestWhisper(audio).catch(() => ""),
+        ])
+
+        setVoiceState("idle")
       }
 
       recorder.current = instance
@@ -608,6 +710,14 @@ export default function InterviewScreen({
       setRecordingSeconds(0)
 
       instance.start()
+
+      baseAnswer.current = answer
+
+      startLiveSpeech()
+
+      liveSpeechUsed.current = Boolean(speech.current)
+
+      setAnswerSource("voice")
 
       setVoiceState("recording")
     } catch {
@@ -707,6 +817,8 @@ export default function InterviewScreen({
   useEffect(
     () => () => {
       micStream.current?.getTracks().forEach((track) => track.stop())
+
+      stopLiveSpeech()
 
       speechRequest.current += 1
 
@@ -1206,6 +1318,7 @@ export default function InterviewScreen({
             <textarea
               id="answer"
               value={answer}
+              readOnly={voiceState === "recording"}
               onChange={(event) => {
                 setAnswer(event.target.value)
                 setAnswerSource("written")

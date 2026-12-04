@@ -1,4 +1,5 @@
-import { parseConcepts, toCorrectWords } from '@/lib/scoring'
+import { parseFollowUpExpectedConcepts } from '@/lib/questionBanks'
+import { type Concept, parseConcepts, uniqueConcepts } from '@/lib/scoring'
 import { createAdminClient } from '@/lib/supabase-admin'
 
 type AdminClient = ReturnType<typeof createAdminClient>
@@ -8,19 +9,50 @@ export const INACTIVE_DAYS = 60
 export const ACTIVE_DAYS = 30
 const DAY_MS = 24 * 60 * 60 * 1000
 
-type QuestionInput = { difficulty: string; prompt: string; reference_answer: string; concepts: ReturnType<typeof parseConcepts> }
+type QuestionInput = {
+  category: string | null
+  competency: string | null
+  difficulty: string
+  prompt: string
+  reference_answer: string
+  evaluation_criteria: string | null
+  counterquestion_text: string | null
+  followup_expected_concepts: string[]
+  max_counterquestions: number
+  concepts: Concept[]
+}
 
+// Same columns and rubric shape as the specialist bank tables (devops_questions, ...).
 export function parseQuestionInput(value: unknown): { question: QuestionInput; error?: undefined } | { question?: undefined; error: string } {
   const body = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
-  const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
-  const referenceAnswer = typeof body.referenceAnswer === 'string' ? body.referenceAnswer.trim() : ''
-  const difficulty = typeof body.difficulty === 'string' ? body.difficulty : ''
-  const concepts = toCorrectWords(parseConcepts(body.concepts))
+  const text = (key: string) => (typeof body[key] === 'string' ? (body[key] as string).trim() : '')
+  const prompt = text('prompt')
+  const referenceAnswer = text('referenceAnswer')
+  const difficulty = text('difficulty')
+  // Equal weights, as in the built-in bank tables; only the ratio matters, so 1 each.
+  const concepts = uniqueConcepts(parseConcepts(body.concepts)).map((concept) => ({ ...concept, weight: 1 }))
+  const maxCounterquestions = body.maxCounterquestions === undefined || body.maxCounterquestions === '' ? 1 : Number(body.maxCounterquestions)
   if (!prompt || !referenceAnswer || !['beginner', 'intermediate', 'advanced'].includes(difficulty)) {
     return { error: 'Every question needs a difficulty, question text, and reference answer.' }
   }
-  if (!concepts.length) return { error: 'Every question needs at least one correct word.' }
-  return { question: { difficulty, prompt, reference_answer: referenceAnswer, concepts } }
+  if (!concepts.length) return { error: 'Every question needs at least one concept.' }
+  if (!Number.isInteger(maxCounterquestions) || maxCounterquestions < 0 || maxCounterquestions > 3) {
+    return { error: 'Max follow-ups must be a whole number from 0 to 3.' }
+  }
+  return {
+    question: {
+      category: text('category') || null,
+      competency: text('competency') || null,
+      difficulty,
+      prompt,
+      reference_answer: referenceAnswer,
+      evaluation_criteria: text('evaluationCriteria') || null,
+      counterquestion_text: text('counterquestionText') || null,
+      followup_expected_concepts: parseFollowUpExpectedConcepts(body.followupExpectedConcepts),
+      max_counterquestions: maxCounterquestions,
+      concepts,
+    },
+  }
 }
 
 // A bank is an admin topic: not generated from a PDF. Follow-ups and PDF questions are not bank questions.

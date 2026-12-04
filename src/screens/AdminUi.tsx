@@ -50,31 +50,61 @@ export function ConfirmModal({ title, body, confirmLabel, busy, onConfirm, onCan
 export function QuestionFields({ value, onChange, idPrefix }: { value: QuestionDraft; onChange: (value: QuestionDraft) => void; idPrefix: string }) {
   const setConcept = (index: number, patch: Partial<ConceptDraft>) => onChange({ ...value, concepts: value.concepts.map((concept, i) => (i === index ? { ...concept, ...patch } : concept)) })
   const label = 'text-sm font-semibold block mb-4'
-  const wordCount = value.concepts.filter((concept) => concept.name.trim()).length
-  const wordPoints = wordCount ? Math.round((100 / wordCount) * 100) / 100 : 100
+  const optional = <span className="font-normal" style={{ color: colors.muted }}>(optional)</span>
+  const pointCount = value.concepts.filter((concept) => concept.name.trim()).length
+  const pointShare = pointCount ? Math.round((100 / pointCount) * 10) / 10 : 100
   return <div>
-    <label className={label} style={{ color: colors.navy }}>Difficulty
-      <select value={value.difficulty} onChange={(event) => onChange({ ...value, difficulty: event.target.value })} className={inputClass} style={inputStyle}>
-        <option value="beginner">Beginner</option><option value="intermediate">Intermediate</option><option value="advanced">Advanced</option>
-      </select>
-    </label>
+    <div className="grid sm:grid-cols-3 gap-x-4">
+      <label className={label} style={{ color: colors.navy }}>Difficulty
+        <select value={value.difficulty} onChange={(event) => onChange({ ...value, difficulty: event.target.value })} className={inputClass} style={inputStyle}>
+          <option value="beginner">Beginner</option><option value="intermediate">Intermediate</option><option value="advanced">Advanced</option>
+        </select>
+      </label>
+      <label className={label} style={{ color: colors.navy }}>Category {optional}
+        <input value={value.category} onChange={(event) => onChange({ ...value, category: event.target.value })} placeholder="e.g. Git" className={inputClass} style={inputStyle} />
+      </label>
+      <label className={label} style={{ color: colors.navy }}>Competency {optional}
+        <input value={value.competency} onChange={(event) => onChange({ ...value, competency: event.target.value })} placeholder="e.g. version_control" className={inputClass} style={inputStyle} />
+      </label>
+    </div>
     <label className={label} style={{ color: colors.navy }}>Question
       <textarea required value={value.prompt} onChange={(event) => onChange({ ...value, prompt: event.target.value })} rows={3} placeholder="Ask a focused interview question…" className={`${inputClass} resize-y`} style={inputStyle} />
     </label>
     <label className={label} style={{ color: colors.navy }}>Reference answer <span className="font-normal" style={{ color: colors.muted }}>(never shown to learners)</span>
       <textarea required value={value.referenceAnswer} onChange={(event) => onChange({ ...value, referenceAnswer: event.target.value })} rows={4} placeholder="Describe an excellent answer for the evaluator…" className={`${inputClass} resize-y`} style={inputStyle} />
     </label>
-    <fieldset className="rounded-2xl p-4" style={{ background: colors.cloud }}>
-      <legend className="sr-only">Correct words</legend>
-      <p className="font-bold text-sm mb-1" style={{ color: colors.navy }}>Correct words</p>
-      <p className="text-xs mb-3" style={{ color: colors.muted }}>Add the key words or short phrases from the reference answer. Each is worth {wordPoints} of 100 correctness points. Correctness is 50% of the answer score; semantic quality is the other 50%.</p>
+    <label className={label} style={{ color: colors.navy }}>Evaluation criteria {optional}
+      <textarea value={value.evaluationCriteria} onChange={(event) => onChange({ ...value, evaluationCriteria: event.target.value })} rows={2} placeholder="What the AI evaluator should check, e.g. effect on commit history and shared-branch safety" className={`${inputClass} resize-y`} style={inputStyle} />
+    </label>
+    <fieldset className="rounded-2xl p-4 mb-4" style={{ background: colors.cloud }}>
+      <legend className="sr-only">Concepts</legend>
+      <p className="font-bold text-sm mb-1" style={{ color: colors.navy }}>Concepts</p>
+      <p className="text-xs mb-3" style={{ color: colors.muted }}>One concept per idea a correct answer must contain. Keywords (comma-separated) earn the concept instantly; the AI also gives credit for other wording (covered = full, partial = half). The score is split equally: each concept is worth {pointShare}% of this question. Words that also appear in the question don't earn credit by themselves; the AI checks that the answer actually explains them.</p>
       <div className="space-y-2">
-        {value.concepts.map((concept, index) => <div key={index} className="grid grid-cols-[1fr_auto] gap-2">
-          <input aria-label={`Correct word ${index + 1}`} id={`${idPrefix}-concept-${index}`} value={concept.name} onChange={(event) => setConcept(index, { name: event.target.value })} placeholder="Correct word or phrase" className="rounded-xl px-3 py-2.5 outline-none text-sm min-w-0" style={inputStyle} />
-          <button type="button" aria-label={`Remove correct word ${index + 1}`} title="Remove word" onClick={() => onChange({ ...value, concepts: value.concepts.filter((_, i) => i !== index) })} className="rounded-xl px-3 font-bold" style={{ background: 'white', color: colors.navy }}>×</button>
+        <div aria-hidden className="hidden sm:grid grid-cols-[1fr_1.4fr_auto] gap-2 text-xs font-semibold" style={{ color: colors.muted }}><span>Concept name</span><span>Keywords</span><span className="w-8" /></div>
+        {value.concepts.map((concept, index) => <div key={index} className="grid sm:grid-cols-[1fr_1.4fr_auto] gap-2">
+          <input aria-label={`Concept ${index + 1} name`} id={`${idPrefix}-concept-${index}`} value={concept.name} onChange={(event) => setConcept(index, { name: event.target.value })} placeholder="e.g. rebase creates linear history" className="rounded-xl px-3 py-2.5 outline-none text-sm min-w-0" style={inputStyle} />
+          <input aria-label={`Concept ${index + 1} keywords`} value={concept.keywords} onChange={(event) => setConcept(index, { keywords: event.target.value })} placeholder="linear history, linear commit history" className="rounded-xl px-3 py-2.5 outline-none text-sm min-w-0" style={inputStyle} />
+          <button type="button" aria-label={`Remove concept ${index + 1}`} title="Remove concept" onClick={() => onChange({ ...value, concepts: value.concepts.filter((_, i) => i !== index) })} className="rounded-xl px-3 font-bold" style={{ background: 'white', color: colors.navy }}>×</button>
         </div>)}
       </div>
-      <button type="button" onClick={() => onChange({ ...value, concepts: [...value.concepts, emptyConcept()] })} className="mt-3 rounded-xl px-4 py-2 font-bold text-sm text-white" style={{ background: colors.blue }}>+ Add word</button>
+      <button type="button" onClick={() => onChange({ ...value, concepts: [...value.concepts, emptyConcept()] })} className="mt-3 rounded-xl px-4 py-2 font-bold text-sm text-white" style={{ background: colors.blue }}>+ Add concept</button>
+    </fieldset>
+    <fieldset className="rounded-2xl p-4" style={{ background: colors.cloud }}>
+      <legend className="sr-only">Follow-up question</legend>
+      <p className="font-bold text-sm mb-1" style={{ color: colors.navy }}>Follow-up question {optional}</p>
+      <p className="text-xs mb-3" style={{ color: colors.muted }}>Asked when an answer misses the expected concepts. Leave empty to let the AI write one for weak answers.</p>
+      <label className={label} style={{ color: colors.navy }}>Counterquestion
+        <input value={value.counterquestionText} onChange={(event) => onChange({ ...value, counterquestionText: event.target.value })} placeholder="e.g. Why should you avoid rebasing a shared branch?" className={inputClass} style={inputStyle} />
+      </label>
+      <div className="grid sm:grid-cols-[1fr_9rem] gap-x-4">
+        <label className="text-sm font-semibold block" style={{ color: colors.navy }}>Expected concepts <span className="font-normal" style={{ color: colors.muted }}>(separate with ;)</span>
+          <input value={value.followupExpectedConcepts} onChange={(event) => onChange({ ...value, followupExpectedConcepts: event.target.value })} placeholder="rewrites commit history; collaborators must reconcile" className={inputClass} style={inputStyle} />
+        </label>
+        <label className="text-sm font-semibold block" style={{ color: colors.navy }}>Max follow-ups
+          <input type="number" min={0} max={3} step={1} value={value.maxCounterquestions} onChange={(event) => onChange({ ...value, maxCounterquestions: Number(event.target.value) })} className={inputClass} style={inputStyle} />
+        </label>
+      </div>
     </fieldset>
   </div>
 }

@@ -2,10 +2,10 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
-import { QuestionDraft, emptyQuestion, fromStoredQuestion, toQuestionPayload } from '@/lib/questionDrafts'
+import { QuestionDraft, StoredQuestionRow, emptyQuestion, fromStoredQuestion, toQuestionPayload } from '@/lib/questionDrafts'
 import { AdminPage, ConfirmModal, Notice, QuestionFields, cardStyle, colors, inputClass, inputStyle } from '@/screens/AdminUi'
 
-type StoredQuestion = { id: string; difficulty: string; prompt: string; reference_answer: string; concepts: Array<{ name: string; keywords?: string[]; weight?: number }>; is_active: boolean }
+type StoredQuestion = StoredQuestionRow & { id: string; is_active: boolean }
 
 const jsonRequest = (method: string, body: unknown) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 
@@ -71,7 +71,7 @@ export default function AdminBankEditor({ topicId, startAdding, openQuestionId }
 
   const button = 'px-4 py-2.5 rounded-xl font-bold text-sm disabled:opacity-50'
 
-  return <AdminPage title={name || 'Question bank'} subtitle="Edit questions, reference answers, and the keywords answers are scored on."
+  return <AdminPage title={name || 'Question bank'} subtitle="Edit questions, reference answers, and the concepts answers are scored on."
     action={<Link href="/dashboard/admin/banks" className="text-sm font-semibold" style={{ color: colors.blue }}>← All question banks</Link>}>
     <div className="max-w-4xl">
       <Notice message={message} tone="success" />

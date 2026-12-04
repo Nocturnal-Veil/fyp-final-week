@@ -1,5 +1,5 @@
 import { createAdminClient } from '@/lib/supabase-admin'
-import { evenlySpacedIndexes, reuseCount } from '@/lib/documentQuestions'
+import { evenlySpacedIndexes, quoteInExcerpts, reuseCount } from '@/lib/documentQuestions'
 import { GENERATED_TOPIC_DESCRIPTION } from '@/lib/adminData'
 
 type GeneratedConcept = { name: string; keywords: string[]; weight: number }
@@ -13,7 +13,7 @@ type GeneratedQuestion = {
 
 class RetryableGenerationError extends Error {}
 
-function parseQuestions(content: string, count: number) {
+function parseQuestions(content: string, count: number, excerptText: string) {
   const cleaned = content.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim()
   const value = JSON.parse(cleaned) as { questions?: unknown }
   if (!Array.isArray(value.questions) || value.questions.length !== count) throw new Error('The model returned an incomplete question set.')
@@ -37,6 +37,8 @@ function parseQuestions(content: string, count: number) {
         : []
     })
     if (!prompt || !topic || !referenceAnswer) return []
+    // Drops questions the model did not base on a real sentence from the PDF.
+    if (typeof question.sourceQuote !== 'string' || !quoteInExcerpts(question.sourceQuote, excerptText)) return []
     const normalizedDifficulty = ['beginner', 'intermediate', 'advanced'].includes(String(difficulty))
       ? difficulty as GeneratedQuestion['difficulty']
       : 'intermediate'
@@ -112,8 +114,9 @@ export async function generateDocumentQuestions(userId: string, documentId: stri
             items: {
               type: 'object',
               additionalProperties: false,
-              required: ['prompt', 'difficulty', 'topic', 'referenceAnswer', 'correctnessFactors'],
+              required: ['sourceQuote', 'prompt', 'difficulty', 'topic', 'referenceAnswer', 'correctnessFactors'],
               properties: {
+                sourceQuote: { type: 'string', maxLength: 300, description: 'One sentence copied word for word from one excerpt; the question and reference answer are based on it.' },
                 prompt: { type: 'string', maxLength: 500 },
                 difficulty: { type: 'string', enum: ['beginner', 'intermediate', 'advanced'] },
                 topic: { type: 'string', maxLength: 120 },
@@ -154,7 +157,7 @@ export async function generateDocumentQuestions(userId: string, documentId: stri
         messages: [
           {
             role: 'system',
-            content: 'Create exactly the requested number of concise interview questions using only the supplied excerpts. Use one or two objectively checkable answer factors per question, at most four short keywords per factor, and a reference answer under 600 characters. Do not add facts not present in the excerpts. Do not use the topic as a correctness factor unless it is itself the factual answer. Return the actual factual answer terms in correctnessFactors; do not omit or replace them with the topic. Name each factor as "<what is asked>: <correct answer>" so a learner reading it sees the right answer, e.g. "First capital: Karachi" or "Designer: Amir-uddin Kedwaii", never a bare label like "First capital". A factor and its keywords must never repeat a fact or words already stated in the question (if the question says "January 1942", that date cannot be a factor), because every answer would earn it for free; each factor must be something only a correct answer adds. Never repeat or closely rephrase any question listed in avoidQuestions. The server will distribute factor weights equally.',
+            content: 'Create exactly the requested number of interview questions using only the supplied excerpts. For each question, first pick one informative sentence from an excerpt and copy it word for word into sourceQuote (no changes, no ellipsis); the question and reference answer must be about what that sentence says. Ask about a specific statement, explanation, process, cause, or comparison from the excerpt, not about a single word or name in isolation. The learner never sees the document, so never mention "the excerpt", "the passage", "the text", "the document" or "the author" in a question; give enough context in the question that it can be understood on its own, and make it need a one-to-three-sentence answer, not a one-word answer. The reference answer must only restate what the excerpt says. Use one or two objectively checkable answer factors per question, at most four short keywords per factor, and a reference answer under 600 characters. Do not add facts not present in the excerpts. Do not use the topic as a correctness factor unless it is itself the factual answer. Return the actual factual answer terms in correctnessFactors; do not omit or replace them with the topic. Name each factor as "<what is asked>: <correct answer>" so a learner reading it sees the right answer, e.g. "First capital: Karachi" or "Designer: Amir-uddin Kedwaii", never a bare label like "First capital". A factor and its keywords must never repeat a fact or words already stated in the question (if the question says "January 1942", that date cannot be a factor), because every answer would earn it for free; each factor must be something only a correct answer adds. Never repeat or closely rephrase any question listed in avoidQuestions. The server will distribute factor weights equally.',
           },
           { role: 'user', content: JSON.stringify({ count: newCount, difficulty, avoidQuestions: avoidPrompts, excerpts: chunks.map((chunk: { page_number: number; chunk_text: string }) => ({ page: chunk.page_number, text: chunk.chunk_text })) }) },
         ],
@@ -172,7 +175,7 @@ export async function generateDocumentQuestions(userId: string, documentId: stri
       throw new RetryableGenerationError(`OpenRouter returned no question content${refusal ? ` (${refusal})` : ''}${finishReason ? `; finish reason: ${finishReason}` : ''}.`)
     }
     try {
-      return parseQuestions(content, newCount)
+      return parseQuestions(content, newCount, chunks.map((chunk: { chunk_text: string }) => chunk.chunk_text).join('\n'))
     } catch (error) {
       throw new RetryableGenerationError(error instanceof Error ? error.message : 'The model returned invalid interview questions.')
     }

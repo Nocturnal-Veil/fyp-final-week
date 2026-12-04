@@ -31,30 +31,12 @@ export async function GET(_request: NextRequest, { params }: Context) {
     if (answersError) throw answersError
 
     const questionsById = new Map((questions ?? []).map((question) => [question.id, question]))
-    const questionsInSession = session.question_ids.flatMap((id: string) => {
+    // question_ids order is the interview order: follow-ups are appended at the end
+    // (migration 018), so the question being answered is never displaced.
+    const orderedQuestions = session.question_ids.flatMap((id: string) => {
       const question = questionsById.get(id)
       return question ? [question] : []
     })
-    const orderedQuestions: typeof questionsInSession = []
-    const orderedIds = new Set<string>()
-
-    // Treat parent_question_id as the source of truth for display order. This
-    // keeps Q1 -> its follow-ups -> Q2 even if an older DB RPC appended children.
-    for (const question of questionsInSession) {
-      if (question.parent_question_id || orderedIds.has(question.id)) continue
-      orderedQuestions.push(question)
-      orderedIds.add(question.id)
-      for (const followUp of questionsInSession) {
-        if (followUp.parent_question_id === question.id && !orderedIds.has(followUp.id)) {
-          orderedQuestions.push(followUp)
-          orderedIds.add(followUp.id)
-        }
-      }
-    }
-    // Keep any orphaned or legacy follow-up row visible rather than dropping it.
-    for (const question of questionsInSession) {
-      if (!orderedIds.has(question.id)) orderedQuestions.push(question)
-    }
 
     return NextResponse.json({
       session: {

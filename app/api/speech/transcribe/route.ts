@@ -73,7 +73,8 @@ export async function POST(request: NextRequest) {
       ? (await response.json()) as { text?: string }
       : { text: await response.text() }
 
-    const text = result.text?.trim()
+    // whisper.cpp marks silence and noise with tags like [BLANK_AUDIO]; they are not part of the answer.
+    const text = result.text?.replace(/\[[A-Z_ ]+\]/g, " ").replace(/\s+/g, " ").trim()
 
     if (!text) throw new Error("Whisper returned an empty transcript.")
 

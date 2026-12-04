@@ -126,8 +126,12 @@ function ReportDetailView({ report }: { report: ReportDetail }) {
         </div>
       </section>
     </div>
-    <section>
-      <h2 className="mb-4 text-lg font-bold" style={{ color: colors.navy }}>Full interview transcript</h2>
+    <details className="group">
+      <summary className="mb-4 flex cursor-pointer list-none items-center justify-between rounded-xl p-4 text-lg font-bold" style={{ background: colors.cloud, color: colors.navy }}>
+        <span>Full interview transcript · {report.session.questions.length} question{report.session.questions.length === 1 ? '' : 's'}, {report.session.answers.length} answered</span>
+        <span aria-hidden="true" className="transition-transform group-open:rotate-180">▾</span>
+      </summary>
+      {report.session.questions.length === 0 && <p className="rounded-xl p-5 text-sm" style={{ background: colors.cloud, color: colors.muted }}>No transcript is stored for this interview. Its questions were not saved with the session, and the candidate submitted no answers.</p>}
       <div className="space-y-3">
         {report.session.questions.map((question) => {
           const answer = answers.get(question.id)
@@ -145,6 +149,6 @@ function ReportDetailView({ report }: { report: ReportDetail }) {
           </article>
         })}
       </div>
-    </section>
+    </details>
   </div>
 }

@@ -14,7 +14,12 @@ const muted = 'rgba(17,53,139,0.55)'
 export default function HistoryScreen() {
   const router = useRouter()
   const [sessions, setSessions] = useState<Session[]>([])
-  const [recordings, setRecordings] = useState<RecordedSession[]>([])
+  const [savedRecordings, setRecordings] = useState<RecordedSession[]>([])
+  // Browser storage is shared by every account on this device: show only videos of this user's sessions.
+  const recordings = useMemo(() => {
+    const ownSessionIds = new Set(sessions.map((session) => session.id))
+    return savedRecordings.filter((recording) => ownSessionIds.has(recording.sessionId))
+  }, [savedRecordings, sessions])
   const [message, setMessage] = useState('Loading your history…')
   const [recordingMessage, setRecordingMessage] = useState('')
   const [tab, setTab] = useState<Tab>('practice')

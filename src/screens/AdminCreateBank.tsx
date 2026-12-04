@@ -61,7 +61,7 @@ export default function AdminCreateBank() {
             <input type="file" accept=".csv,.json,text/csv,application/json" onChange={importFile} className="sr-only" />
           </label>
         </div>
-        <p className="text-xs mb-5" style={{ color: colors.muted }}>CSV columns: difficulty, prompt, referenceAnswer, concepts — correct words as <code>word1 | word2 | word3</code>. JSON: an array of {'{ difficulty, prompt, referenceAnswer, concepts: ["word1", "word2"] }'}. Points are split equally between the words.</p>
+        <p className="text-xs mb-5" style={{ color: colors.muted }}>Uses the same columns as the built-in banks: <code>category, competency, difficulty, prompt, reference_answer, evaluation_criteria, counterquestion_text, followup_expected_concepts, max_counterquestions, concepts</code>. Only difficulty, prompt, reference_answer and concepts are required. In CSV, write concepts as <code>name: keyword1, keyword2 | name2: keyword3</code> or as JSON. In JSON, use {'concepts: [{ "name": "concept name", "keywords": ["keyword"] }]'}. Concepts are weighted equally.</p>
         <Notice message={importMessage} tone={importMessage.startsWith('Imported') ? 'success' : 'error'} />
         <div className="space-y-5">
           {questions.map((question, index) => <div key={index} className="rounded-2xl p-5" style={{ border: '1.5px solid rgba(97,146,252,0.2)' }}>

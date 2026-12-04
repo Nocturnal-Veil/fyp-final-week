@@ -30,19 +30,27 @@ export function parseConcepts(value: unknown): Concept[] {
     .filter((concept) => Boolean(concept.name))
 }
 
-// Admin bank rubric: each distinct correct word gets an equal share of 100, no synonyms.
-export function toCorrectWords(concepts: Concept[]): Concept[] {
+// Drops rubric points whose names are equal after normalization, so one fact is never scored twice.
+export function uniqueConcepts(concepts: Concept[]): Concept[] {
   const seen = new Set<string>()
-  const names = concepts.map((concept) => concept.name).filter((name) => {
-    const key = normalize(name)
+  return concepts.filter((concept) => {
+    const key = normalize(concept.name)
     if (!key || seen.has(key)) return false
     seen.add(key)
     return true
   })
-  return names.map((name) => ({ name, keywords: [], weight: 100 / names.length }))
 }
 
-export function scoreCorrectness(answer: string, rawConcepts: unknown, referenceAnswer?: string | null) {
+// True when the answer contains one of the concept's name/keywords. Terms that already appear in the
+// question are skipped: echoing the question must not earn credit, so the AI has to judge those with evidence.
+function keywordMatch(concept: Concept, answerWithBoundaries: string, prompt?: string | null) {
+  const promptWithBoundaries = ` ${normalize(prompt ?? '')} `
+  return [concept.name, ...(concept.keywords ?? [])].map(normalize)
+    .filter((term) => term && !promptWithBoundaries.includes(` ${term} `))
+    .some((term) => answerWithBoundaries.includes(` ${term} `))
+}
+
+export function scoreCorrectness(answer: string, rawConcepts: unknown, referenceAnswer?: string | null, prompt?: string | null) {
   const concepts = parseConcepts(rawConcepts)
   const normalizedAnswer = normalize(answer)
   const normalizedReferenceAnswer = normalize(referenceAnswer ?? '')
@@ -59,9 +67,7 @@ export function scoreCorrectness(answer: string, rawConcepts: unknown, reference
   for (const concept of concepts) {
     const weight = concept.weight ?? 1
     totalWeight += weight
-    const terms = [concept.name, ...(concept.keywords ?? [])].map(normalize).filter(Boolean)
-    const isMatched = terms.some((term) => normalizedAnswerWithBoundaries.includes(` ${term} `))
-    if (isMatched) {
+    if (keywordMatch(concept, normalizedAnswerWithBoundaries, prompt)) {
       matched.push(concept.name)
       matchedWeight += weight
     } else {
@@ -81,7 +87,7 @@ export type PointVerdict = { name: string; status: 'covered' | 'partial' | 'miss
 const credit = { covered: 1, partial: 0.5, missing: 0 }
 
 // The LLM only judges each rubric point; the score is computed here so it is reproducible and explainable.
-export function scoreFromPoints(rawConcepts: unknown, points: PointVerdict[], answer: string, referenceAnswer?: string | null) {
+export function scoreFromPoints(rawConcepts: unknown, points: PointVerdict[], answer: string, referenceAnswer?: string | null, prompt?: string | null) {
   const concepts = parseConcepts(rawConcepts)
   const normalizedAnswer = normalize(answer)
   const normalizedReferenceAnswer = normalize(referenceAnswer ?? '')
@@ -99,8 +105,7 @@ export function scoreFromPoints(rawConcepts: unknown, points: PointVerdict[], an
     const weight = concept.weight ?? 1
     total += weight
     const point = points.find((item) => normalize(item.name) === normalize(concept.name))
-    const terms = [concept.name, ...(concept.keywords ?? [])].map(normalize).filter(Boolean)
-    const keywordMatched = terms.some((term) => normalizedAnswerWithBoundaries.includes(` ${term} `))
+    const keywordMatched = keywordMatch(concept, normalizedAnswerWithBoundaries, prompt)
     const evidence = normalize(point?.evidence ?? '')
     // A verdict whose quote is not actually in the answer is treated as hallucinated.
     const value = keywordMatched

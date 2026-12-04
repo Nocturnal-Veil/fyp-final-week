@@ -119,6 +119,21 @@ export default function ContentScreen() {
     }
   }
 
+  const setupDocument = documents.find((document) => document.id === setupId)
+  const max = maxQuestionsForPages(setupDocument?.page_count ?? null)
+  const countNumber = Number(count)
+  const countValid = Number.isInteger(countNumber) && countNumber >= 1 && countNumber <= max
+  const failure = cardError?.id === setupId ? cardError.message : ''
+  // Generation cannot be cancelled server-side, so keep the dialog open while it runs.
+  const closeSetup = () => { if (!generatingId) { setSetupId(null); setCardError(null) } }
+
+  useEffect(() => {
+    if (!setupId) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') closeSetup() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
   return (
     <div className="min-h-screen p-8 md:p-12" style={{ background: '#EFF0F4' }}>
       <div className="flex items-center justify-between mb-10">
@@ -139,11 +154,6 @@ export default function ContentScreen() {
       {error && <p className="mb-6 rounded-xl p-4 text-sm" style={{ background: '#fff1f0', color: '#b42318' }}>{error}</p>}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 items-start">
         {documents.map((document) => {
-          const max = maxQuestionsForPages(document.page_count)
-          const generating = generatingId === document.id
-          const countNumber = Number(count)
-          const countValid = Number.isInteger(countNumber) && countNumber >= 1 && countNumber <= max
-          const failure = cardError?.id === document.id ? cardError.message : ''
           return (
             <div key={document.id} className="rounded-3xl p-6 flex flex-col transition-transform hover:-translate-y-1" style={{ background: '#11358B', boxShadow: '0 8px 28px rgba(17,53,139,0.16)' }}>
               <div className="flex items-start justify-between mb-6">
@@ -156,41 +166,7 @@ export default function ContentScreen() {
               </p>
               {document.status === 'failed' && <p className="text-xs mt-3" style={{ color: '#ff9b91' }}>{document.error_message ?? 'Processing failed.'}</p>}
 
-              {setupId === document.id ? (
-                <div className="mt-6 rounded-2xl p-4" style={{ background: 'rgba(239,240,244,0.08)' }}>
-                  {generating ? (
-                    <div role="status" aria-live="polite" className="flex items-center gap-3 py-2" style={{ color: '#EFF0F4' }}>
-                      <span className="w-5 h-5 shrink-0 rounded-full border-2 animate-spin" style={{ borderColor: '#C7EF66', borderTopColor: 'transparent' }} aria-hidden="true" />
-                      <p className="text-sm">Generating {countNumber} question{countNumber === 1 ? '' : 's'}… {elapsed}s<br /><span style={{ color: 'rgba(239,240,244,0.65)' }}>Usually takes about a minute.</span></p>
-                    </div>
-                  ) : (
-                    <>
-                      <p className="text-sm font-bold" style={{ color: '#EFF0F4' }} id={`count-label-${document.id}`}>Number of questions</p>
-                      <div className="flex flex-wrap gap-2 mt-2" role="group" aria-labelledby={`count-label-${document.id}`}>
-                        {COUNT_CHOICES.filter((choice) => choice <= max).map((choice) => (
-                          <button key={choice} type="button" aria-pressed={countNumber === choice} onClick={() => setCount(String(choice))} className="px-3 py-1.5 rounded-lg text-sm font-bold" style={countNumber === choice ? { background: '#C7EF66', color: '#11358B' } : { background: 'rgba(239,240,244,0.12)', color: '#EFF0F4' }}>{choice}</button>
-                        ))}
-                        <input type="number" min={1} max={max} value={count} onChange={(event) => setCount(event.target.value)} aria-label="Custom number of questions" className="w-20 px-3 py-1.5 rounded-lg text-sm" style={{ background: '#EFF0F4', color: '#11358B' }} />
-                      </div>
-                      <label className="block text-sm font-bold mt-4" style={{ color: '#EFF0F4' }}>
-                        Difficulty
-                        <select value={difficulty} onChange={(event) => setDifficulty(event.target.value)} className="block w-full mt-2 px-3 py-2 rounded-lg text-sm font-normal" style={{ background: '#EFF0F4', color: '#11358B' }}>
-                          {DIFFICULTIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                        </select>
-                      </label>
-                      <p className="text-xs mt-3" style={{ color: countValid ? 'rgba(239,240,244,0.65)' : '#ff9b91' }}>
-                        {countValid ? `Up to ${max} questions for this PDF${document.page_count ? ` (${document.page_count} pages)` : ''}. Usually takes about a minute.` : `Choose between 1 and ${max} questions.`}
-                      </p>
-                      {failure && <p role="alert" className="text-xs mt-3 rounded-lg p-3" style={{ background: 'rgba(255,155,145,0.14)', color: '#ffb4ab' }}>{failure}</p>}
-                      <div className="flex gap-2 mt-4">
-                        <button type="button" disabled={!countValid} onClick={() => void generate(document)} className="flex-1 py-2.5 rounded-xl font-bold text-sm disabled:opacity-50" style={{ background: '#C7EF66', color: '#11358B' }}>{failure ? 'Try again' : 'Generate'}</button>
-                        <button type="button" onClick={() => { setSetupId(null); setCardError(null) }} className="px-4 py-2.5 rounded-xl font-bold text-sm" style={{ background: 'rgba(239,240,244,0.12)', color: '#EFF0F4' }}>Cancel</button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              ) : (
-                <div className="flex gap-2 mt-7">
+              <div className="flex gap-2 mt-7">
                   <button disabled={document.status !== 'ready' || deletingId === document.id || Boolean(generatingId)} onClick={() => openSetup(document)} className="flex-1 text-center py-3 rounded-xl font-bold text-sm disabled:opacity-50" style={{ background: '#C7EF66', color: '#11358B' }}>
                     Generate interview
                   </button>
@@ -198,12 +174,50 @@ export default function ContentScreen() {
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6" /></svg>
                   </button>
                 </div>
-              )}
             </div>
           )
         })}
       </div>
       {!documents.length && <button onClick={() => inputRef.current?.click()} className="w-full rounded-3xl py-14 mt-8" style={{ border: '2px dashed rgba(97,146,252,0.5)', color: '#11358B' }}>Drop a PDF here or click to browse</button>}
+
+      {setupDocument && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" onClick={closeSetup}>
+          <section role="dialog" aria-modal="true" aria-labelledby="setup-title" className="w-full max-w-md rounded-3xl p-6" style={{ background: '#11358B', boxShadow: '0 20px 60px rgba(17,53,139,0.35)' }} onClick={(event) => event.stopPropagation()}>
+            <h2 id="setup-title" className="text-xl font-bold" style={{ color: '#EFF0F4' }}>Generate interview</h2>
+            <p className="text-sm mt-1 mb-5 break-words" style={{ color: 'rgba(239,240,244,0.65)' }}>{setupDocument.original_name}</p>
+            {generatingId ? (
+              <div role="status" aria-live="polite" className="flex items-center gap-3 py-2" style={{ color: '#EFF0F4' }}>
+                <span className="w-5 h-5 shrink-0 rounded-full border-2 animate-spin" style={{ borderColor: '#C7EF66', borderTopColor: 'transparent' }} aria-hidden="true" />
+                <p className="text-sm">Generating {countNumber} question{countNumber === 1 ? '' : 's'}… {elapsed}s<br /><span style={{ color: 'rgba(239,240,244,0.65)' }}>Usually takes about a minute.</span></p>
+              </div>
+            ) : (
+              <>
+                <p className="text-sm font-bold" style={{ color: '#EFF0F4' }} id="count-label">Number of questions</p>
+                <div className="flex flex-wrap gap-2 mt-2" role="group" aria-labelledby="count-label">
+                  {COUNT_CHOICES.filter((choice) => choice <= max).map((choice) => (
+                    <button key={choice} type="button" aria-pressed={countNumber === choice} onClick={() => setCount(String(choice))} className="px-3 py-1.5 rounded-lg text-sm font-bold" style={countNumber === choice ? { background: '#C7EF66', color: '#11358B' } : { background: 'rgba(239,240,244,0.12)', color: '#EFF0F4' }}>{choice}</button>
+                  ))}
+                  <input type="number" min={1} max={max} value={count} onChange={(event) => setCount(event.target.value)} aria-label="Custom number of questions" className="w-20 px-3 py-1.5 rounded-lg text-sm" style={{ background: '#EFF0F4', color: '#11358B' }} />
+                </div>
+                <label className="block text-sm font-bold mt-4" style={{ color: '#EFF0F4' }}>
+                  Difficulty
+                  <select value={difficulty} onChange={(event) => setDifficulty(event.target.value)} className="block w-full mt-2 px-3 py-2 rounded-lg text-sm font-normal" style={{ background: '#EFF0F4', color: '#11358B' }}>
+                    {DIFFICULTIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </select>
+                </label>
+                <p className="text-xs mt-3" style={{ color: countValid ? 'rgba(239,240,244,0.65)' : '#ff9b91' }}>
+                  {countValid ? `Up to ${max} questions for this PDF${setupDocument.page_count ? ` (${setupDocument.page_count} pages)` : ''}. Usually takes about a minute.` : `Choose between 1 and ${max} questions.`}
+                </p>
+                {failure && <p role="alert" className="text-xs mt-3 rounded-lg p-3" style={{ background: 'rgba(255,155,145,0.14)', color: '#ffb4ab' }}>{failure}</p>}
+                <div className="flex gap-2 mt-5">
+                  <button type="button" disabled={!countValid} onClick={() => void generate(setupDocument)} className="flex-1 py-2.5 rounded-xl font-bold text-sm disabled:opacity-50" style={{ background: '#C7EF66', color: '#11358B' }}>{failure ? 'Try again' : 'Generate'}</button>
+                  <button type="button" onClick={closeSetup} className="px-4 py-2.5 rounded-xl font-bold text-sm" style={{ background: 'rgba(239,240,244,0.12)', color: '#EFF0F4' }}>Cancel</button>
+                </div>
+              </>
+            )}
+          </section>
+        </div>
+      )}
     </div>
   )
 }

@@ -42,13 +42,13 @@ export async function POST(request: NextRequest, { params }: Context) {
 
     const { data: question, error: questionError } = await admin
       .from('interview_session_questions')
-      .select('id, session_id, source_bank, topic_id, document_id, difficulty, parent_question_id, concepts, reference_answer, counterquestion_text, followup_expected_concepts, max_counterquestions')
+      .select('id, session_id, source_bank, topic_id, document_id, difficulty, parent_question_id, prompt, concepts, reference_answer, counterquestion_text, followup_expected_concepts, max_counterquestions')
       .eq('id', questionId)
       .eq('session_id', session.id)
       .single()
     if (questionError) throw questionError
 
-    const correctness = scoreCorrectness(answer ?? '', question.concepts, question.reference_answer)
+    const correctness = scoreCorrectness(answer ?? '', question.concepts, question.reference_answer, question.prompt)
     const { error: answerError } = await admin.from('session_answers').insert({
       session_id: session.id,
       question_id: questionId,

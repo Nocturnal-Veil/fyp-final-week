@@ -1,6 +1,6 @@
 # Answer Evaluation and Scoring
 
-Status: **Current implementation, reconciled 2026-12-02.** Section 0 is the authoritative description of the code now. Sections 1–6 preserve the original problem statement, proposal, and research; they are historical context, not a complete specification of the current algorithm.
+Status: **Current implementation, reconciled 2026-12-04.** Section 0 is the authoritative description of the code now. Sections 1–6 preserve the original problem statement, proposal, and research; they are historical context, not a complete specification of the current algorithm.
 
 ## 0. Current scoring behavior
 
@@ -23,8 +23,8 @@ Every question snapshot has a rubric in its `concepts` field. A rubric item is o
 
 Rubric sources can prepare weights differently:
 
-- Admin question banks entered as correct words deduplicate equivalent names and assign each distinct word an equal share (`100 / count`); this mode does not add synonyms automatically.
-- Bank questions with structured concepts can supply names, keywords, and weights. Legacy string lists become equal-weight concepts.
+- Built-in bank tables (`devops_questions`, `webdev_questions`, `aiengineer_questions`, `systemdesign_questions`, `qaengineer_questions`) store structured concepts with names and keywords; every concept has weight `1`, so points count equally. Legacy string lists become equal-weight concepts.
+- Admin-created banks use the same fields as those tables. The admin enters each concept as a name plus optional keywords; there is no weight input. The server drops duplicate concept names and sets every weight to `1` (equal shares). A concept may repeat words from the question (see "Terms that appear in the question" below).
 - PDF-generated questions use one or two factual correctness factors with equal weights (`100 / factor count`) and their generated keywords.
 - A stored counterquestion uses the relevant original concept's keywords and weight when its expected concept maps to a missing rubric concept.
 
@@ -36,6 +36,8 @@ See [`src/lib/scoring.ts`](src/lib/scoring.ts), [`src/lib/questionBanks.ts`](src
 2. **The evaluation endpoint grades the saved answer.** The LLM returns a verdict for each rubric item—`covered`, `partial`, or `missing`—and evidence quoted from the candidate's answer. It does not choose a numeric score.
 3. **The server computes one final answer score.** `scoreFromPoints` combines the rubric weights, validated evidence, keyword matches, and any exact reference-answer match. That final score replaces the provisional score in both `correctness_score` and `overall_score`; `semantic_score` remains `null`.
 4. **If AI evaluation is unavailable, the answer uses deterministic scoring.** The keyword/reference scorer is rerun, the answer is marked `evaluation_status = 'fallback'`, and the session is marked as a fallback session. No AI-generated follow-up is available in this branch, though a matching saved bank counterquestion can still be selected.
+
+A skipped question is saved as `[Skipped by candidate]` with a score of 0 and `evaluation_status = 'completed'`; it is not sent to the evaluator.
 
 The score is rounded to two decimal places and clamped to the range 0–100. The report presents one score per answer, not an average of a keyword score and an AI score.
 
@@ -50,6 +52,12 @@ For rubric keywords, matching is by whole word or phrase after normalization. Fo
 | `war` | `software` | No |
 | `routing table` | `uses the routing table` | Yes |
 | `TCP/IP` | `TCP IP` | Yes, after punctuation normalization |
+
+#### Terms that appear in the question
+
+A concept name or keyword that also appears (as a whole term, after normalization) in the question text is **never used for keyword matching**, in the instant score, the final score or fallback. Echoing the question therefore earns nothing by itself. Such a concept can still be earned through an AI `covered`/`partial` verdict backed by a real quote from the answer, or through its other keywords. Example: for "Explain binary search", the concept `binary search` with keyword `O(log n)` matches on `log n` but not on `binary search`.
+
+In fallback mode (no AI), a concept whose every term appears in the question cannot be earned.
 
 This is literal matching, not stemming, fuzzy matching, negation detection, or general semantic reasoning. A keyword appearing in a negated or incorrect sentence can still match; see the limitations below.
 
@@ -82,7 +90,7 @@ The evaluator is asked to return one point per rubric item:
 
 Before applying the verdict, the server applies two deterministic safeguards:
 
-1. **Saved keyword wins full credit.** If the candidate's answer contains the rubric's name or one of its saved keywords as a whole term/phrase, that concept earns its full weight—even if the LLM returned `partial` or `missing`.
+1. **Saved keyword wins full credit.** If the candidate's answer contains the rubric's name or one of its saved keywords as a whole term/phrase (ignoring terms that appear in the question), that concept earns its full weight—even if the LLM returned `partial` or `missing`.
 2. **Evidence must exist.** Otherwise, a non-empty evidence quote must be present in the normalized answer. A `covered` or `partial` verdict without a real quote receives zero. The quote is checked as a normalized substring; it does not have to repeat the rubric label. A missing or invalid quote cannot earn credit.
 
 The final formula is:
@@ -395,7 +403,7 @@ Explanation quality (e.g. "Good", "Needs more detail") is shown as feedback but 
 | Evaluate route | One score, no 50/50 blend | Done |
 | `FeedbackScreen.tsx` | Correctness/semantic bars removed | Done |
 | Existing banks and Computer Networks CSV | Question words removed; System Design/DevOps rewritten | Done (data) |
-| Alias groups, admin "key point + aliases" UI | | Not done; the AI already accepts synonyms |
+| Alias groups, admin "key point + aliases" UI | Admin form takes a fact + comma-separated keywords per point; equal weights set by the server | Done (2026-12-04) |
 | PDF-generated rubrics | Already factors with keywords; scored the same way | No change needed |
 
 ## 5. Comparison with other platforms

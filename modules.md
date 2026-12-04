@@ -74,8 +74,8 @@ Auxilio AI is made up of integrated modules that together deliver an AI-powered 
 - **FE-1:** The feedback screen shows the session's overall score breakdown, plus per-question scores, strengths, missing concepts and AI feedback.
 - **FE-2:** The history screen lists all past sessions with topic, date, status and score, and shows the average score across completed sessions.
 - **FE-3:** Users can open any past session to see its feedback again.
-- **FE-4:** Line charts show score trends across sessions and topics so users can see their improvement. *(To be implemented)*
-- **FE-5:** Users can export a session or progress report as a PDF to share with mentors. *(To be implemented)*
+- **FE-4:** Bar charts show score trends across sessions and topics so users can see their improvement.
+- **FE-5:** Users can export a session or progress report as a PDF to share with mentors.
 
 ## Module 10: Admin Dashboard & Question Bank Management
 
