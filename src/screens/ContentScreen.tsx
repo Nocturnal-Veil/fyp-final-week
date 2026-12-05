@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from 'react'
+import Dialog from './Dialog'
 import { useRouter } from 'next/navigation'
 import { maxQuestionsForPages } from '@/lib/documentQuestions'
 
@@ -22,8 +23,9 @@ export default function ContentScreen() {
 
   const [documents, setDocuments] = useState<DocumentItem[]>([])
   const [error, setError] = useState('')
-  const [uploading, setUploading] = useState(false)
+  const [uploading, setUploading] = useState<string | null>(null) // file name while uploading
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<DocumentItem | null>(null)
   // Setup panel and generation state belong to one card at a time.
   const [setupId, setSetupId] = useState<string | null>(null)
   const [count, setCount] = useState('8')
@@ -50,21 +52,31 @@ export default function ContentScreen() {
 
   const upload = async (file: File) => {
     setError('')
+    // Server/network upload failures go to the browser console only; duplicate, type and size notices are shown on screen.
+    const fail = (message: string, detail?: unknown) => console.error('[upload]', file.name, message, detail ?? '')
     if (file.type !== 'application/pdf') { setError('Only PDF files are accepted.'); return }
     // Mirrors MAX_DOCUMENT_SIZE in src/lib/documents.ts (server-only module).
     if (file.size > 10 * 1024 * 1024) { setError('PDF files must be between 1 byte and 10 MB.'); return }
-    setUploading(true)
+    if (documents.some((document) => document.original_name === file.name && document.file_size === file.size && document.status !== 'failed')) {
+      setError(`"${file.name}" is already uploaded. Delete the existing copy first if you want to upload it again.`); return
+    }
+    setUploading(file.name)
     try {
       const form = new FormData()
       form.append('file', file)
       const response = await fetch('/api/documents', { method: 'POST', body: form })
       const result = await response.json().catch(() => ({}))
-      if (!response.ok) { setError(result.error ?? 'Upload failed.'); return }
+      if (!response.ok) {
+        const message = result.error ?? `Upload failed (HTTP ${response.status}).`
+        if (message.includes('already uploaded')) setError(message)
+        else fail(message, result)
+        return
+      }
       setDocuments((current) => [result.document, ...current])
-    } catch {
-      setError('Could not reach the server. Check your connection and try again.')
+    } catch (networkError) {
+      fail('Could not reach the server.', networkError)
     } finally {
-      setUploading(false)
+      setUploading(null)
     }
   }
 
@@ -103,7 +115,6 @@ export default function ContentScreen() {
   }
 
   const remove = async (document: DocumentItem) => {
-    if (!window.confirm(`Delete "${document.original_name}" and its generated questions?`)) return
     setError('')
     setDeletingId(document.id)
     try {
@@ -116,6 +127,7 @@ export default function ContentScreen() {
       setError('Could not reach the server. Check your connection and try again.')
     } finally {
       setDeletingId(null)
+      setConfirmDelete(null)
     }
   }
 
@@ -141,9 +153,10 @@ export default function ContentScreen() {
           <h1 className="text-3xl font-extrabold" style={{ color: '#11358B' }}>Your Study Materials</h1>
           <p className="text-sm mt-1" style={{ color: 'rgba(17,53,139,0.5)' }}>{documents.length} documents · RAG knowledge graph active</p>
         </div>
-        <label className="px-5 py-2.5 rounded-xl font-bold text-sm cursor-pointer" style={{ background: '#C7EF66', color: '#11358B' }}>
+        <label className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm ${uploading ? 'cursor-wait opacity-70' : 'cursor-pointer'}`} style={{ background: '#C7EF66', color: '#11358B' }}>
+          {uploading && <span className="w-4 h-4 rounded-full border-2 animate-spin" style={{ borderColor: '#11358B', borderTopColor: 'transparent' }} aria-hidden="true" />}
           {uploading ? 'Uploading…' : 'Upload PDF'}
-          <input ref={inputRef} type="file" accept="application/pdf,.pdf" className="hidden" disabled={uploading} onChange={(event) => {
+          <input ref={inputRef} type="file" accept="application/pdf,.pdf" className="hidden" disabled={Boolean(uploading)} onChange={(event) => {
             const file = event.target.files?.[0]
             if (file) void upload(file)
             event.target.value = ''
@@ -151,7 +164,6 @@ export default function ContentScreen() {
         </label>
       </div>
 
-      {error && <p className="mb-6 rounded-xl p-4 text-sm" style={{ background: '#fff1f0', color: '#b42318' }}>{error}</p>}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 items-start">
         {documents.map((document) => {
           return (
@@ -170,7 +182,7 @@ export default function ContentScreen() {
                   <button disabled={document.status !== 'ready' || deletingId === document.id || Boolean(generatingId)} onClick={() => openSetup(document)} className="flex-1 text-center py-3 rounded-xl font-bold text-sm disabled:opacity-50" style={{ background: '#C7EF66', color: '#11358B' }}>
                     Generate interview
                   </button>
-                  <button disabled={deletingId === document.id} onClick={() => void remove(document)} aria-label="Delete PDF and questions" title="Delete PDF and questions" className="w-11 shrink-0 flex items-center justify-center rounded-xl disabled:opacity-50" style={{ color: '#ff9b91', background: 'rgba(255,155,145,0.12)' }}>
+                  <button disabled={deletingId === document.id} onClick={() => setConfirmDelete(document)} aria-label="Delete PDF and questions" title="Delete PDF and questions" className="w-11 shrink-0 flex items-center justify-center rounded-xl disabled:opacity-50" style={{ color: '#ff9b91', background: 'rgba(255,155,145,0.12)' }}>
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6" /></svg>
                   </button>
                 </div>
@@ -179,6 +191,42 @@ export default function ContentScreen() {
         })}
       </div>
       {!documents.length && <button onClick={() => inputRef.current?.click()} className="w-full rounded-3xl py-14 mt-8" style={{ border: '2px dashed rgba(97,146,252,0.5)', color: '#11358B' }}>Drop a PDF here or click to browse</button>}
+
+      {confirmDelete && (
+        <Dialog title="Delete document?" onClose={deletingId ? undefined : () => setConfirmDelete(null)}>
+          <p className="text-sm break-words" style={{ color: 'rgba(239,240,244,0.75)' }}>&ldquo;{confirmDelete.original_name}&rdquo; and its generated questions will be deleted. This cannot be undone.</p>
+          <div className="flex justify-end gap-3 mt-6">
+            <button type="button" autoFocus disabled={Boolean(deletingId)} onClick={() => setConfirmDelete(null)} className="px-4 py-2.5 rounded-xl font-bold text-sm disabled:opacity-50" style={{ background: 'rgba(239,240,244,0.12)', color: '#EFF0F4' }}>Cancel</button>
+            <button type="button" disabled={Boolean(deletingId)} onClick={() => void remove(confirmDelete)} className="flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm disabled:opacity-70" style={{ background: '#ff6b5e', color: 'white' }}>
+              {deletingId && <span className="w-4 h-4 rounded-full border-2 animate-spin" style={{ borderColor: 'white', borderTopColor: 'transparent' }} aria-hidden="true" />}
+              {deletingId ? 'Deleting…' : 'Delete'}
+            </button>
+          </div>
+        </Dialog>
+      )}
+
+      {error && (
+        <Dialog title={error.includes('already uploaded') ? 'Already Exists' : error.startsWith('Only PDF') ? 'Invalid File Type' : error.startsWith('PDF files must') ? 'File Too Large' : 'Something went wrong'} onClose={() => setError('')}>
+          <p className="text-sm break-words" style={{ color: 'rgba(239,240,244,0.75)' }}>{error}</p>
+          <div className="flex justify-center mt-6">
+            <button type="button" autoFocus onClick={() => setError('')} className="px-6 py-2.5 rounded-xl font-bold text-sm" style={{ background: '#C7EF66', color: '#11358B' }}>OK</button>
+          </div>
+        </Dialog>
+      )}
+
+      {uploading && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <section role="alertdialog" aria-modal="true" aria-busy="true" aria-labelledby="upload-title" className="w-full max-w-sm rounded-3xl p-8 text-center" style={{ background: '#11358B', boxShadow: '0 20px 60px rgba(17,53,139,0.35)' }}>
+            <span className="block w-14 h-14 mx-auto rounded-full border-4 animate-spin" style={{ borderColor: 'rgba(199,239,102,0.25)', borderTopColor: '#C7EF66' }} aria-hidden="true" />
+            <h2 id="upload-title" className="text-xl font-bold mt-6 flex items-end justify-center gap-1" style={{ color: '#EFF0F4' }}>
+              Uploading
+              {[0, 150, 300].map((delay) => <span key={delay} className="w-1.5 h-1.5 mb-1.5 rounded-full animate-bounce" style={{ background: '#C7EF66', animationDelay: `${delay}ms` }} aria-hidden="true" />)}
+            </h2>
+            <p className="text-sm mt-2 break-words" style={{ color: 'rgba(239,240,244,0.65)' }}>{uploading}</p>
+            <p role="status" aria-live="polite" className="text-sm font-semibold mt-5" style={{ color: '#C7EF66' }}>Please wait while we read and index your PDF.</p>
+          </section>
+        </div>
+      )}
 
       {setupDocument && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" onClick={closeSetup}>
@@ -221,3 +269,4 @@ export default function ContentScreen() {
     </div>
   )
 }
+

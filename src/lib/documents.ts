@@ -76,10 +76,15 @@ export function chunkPages(pages: PageText) {
 
 export async function ingestDocument(userId: string, file: File) {
   validatePdf(file)
+  const admin = createAdminClient()
+  // shortcut: same name + size counts as a duplicate; a renamed copy gets through. Upgrade to a content hash column if that matters.
+  const { data: duplicate, error: duplicateError } = await admin.from('documents').select('id')
+    .eq('user_id', userId).eq('original_name', file.name.slice(0, 255)).eq('file_size', file.size).neq('status', 'failed').limit(1).maybeSingle()
+  if (duplicateError) throw duplicateError
+  if (duplicate) throw new DocumentInputError(`"${file.name}" is already uploaded. Delete the existing copy first if you want to upload it again.`)
   const bytes = Buffer.from(await file.arrayBuffer())
   const pages = await extractPages(bytes)
   const chunks = pages.flatMap(chunkPages)
-  const admin = createAdminClient()
   const documentId = crypto.randomUUID()
   const storagePath = `${userId}/${documentId}.pdf`
 

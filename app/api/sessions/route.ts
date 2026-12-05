@@ -34,6 +34,13 @@ export async function GET() {
       questionsBySession.set(question.session_id, [...(questionsBySession.get(question.session_id) ?? []), question])
     }
 
+    // Answer counts drive the resume progress bar on Home, so only unfinished sessions need them.
+    const openIds = (sessions ?? []).filter((session) => session.status !== 'completed').map((session) => session.id)
+    const { data: openAnswers, error: answersError } = openIds.length
+      ? await admin.from('session_answers').select('session_id, question_id').in('session_id', openIds)
+      : { data: [], error: null }
+    if (answersError) throw answersError
+
     return NextResponse.json({
       sessions: (sessions ?? []).map((session) => {
         const questions = questionsBySession.get(session.id) ?? []
@@ -54,6 +61,8 @@ export async function GET() {
           question_ids: originalQuestionIds,
           topicName: topicNames.get(session.topic_id) ?? 'Unknown topic',
           questionCount: originalQuestionIds.length,
+          // Follow-up answers are excluded so the count matches questionCount.
+          answeredCount: (openAnswers ?? []).filter((answer) => answer.session_id === session.id && questionsById.get(answer.question_id) && !questionsById.get(answer.question_id)?.parent_question_id).length,
           categories: categories.length ? categories : [topicNames.get(session.topic_id) ?? 'Unknown topic'],
         }
       }),

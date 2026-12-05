@@ -81,7 +81,7 @@ export default function FeedbackScreen() {
   const sessionId = useSearchParams().get('session')
   const [session, setSession] = useState<Session | null>(null)
   const [message, setMessage] = useState('Loading your report…')
-  const [tab, setTab] = useState<'transcript' | 'report'>('report')
+  const [tab, setTab] = useState<'transcript' | 'tips'>('transcript')
   const [downloading, setDownloading] = useState(false)
 
   useEffect(() => {
@@ -271,12 +271,12 @@ export default function FeedbackScreen() {
         <div><span className="inline-flex rounded-full px-3 py-1 text-xs font-bold" style={{ background: 'rgba(199,239,102,0.4)', color: colors.navy }}>{session.status === 'completed' ? '✓ Session complete' : 'Session in progress'}</span><h1 className="text-3xl md:text-4xl font-extrabold mt-3" style={{ color: colors.navy }}>Interview report</h1><p className="mt-2" style={{ color: colors.muted }}>{session.topic.name} · {originals.length} questions · {numberOfFollowups} follow-ups</p></div>
         <div className="flex items-center gap-4"><div className="text-right"><strong className="text-3xl" style={{ color: colors.navy }}>{session.overall_score == null ? '—' : `${Math.round(session.overall_score)}%`}</strong><p className="text-xs" style={{ color: colors.muted }}>overall score</p></div><button onClick={() => void downloadReport()} disabled={downloading} className="rounded-xl px-4 py-3 text-sm font-bold disabled:opacity-60" style={{ background: colors.lime, color: colors.navy }}>{downloading ? 'Preparing PDF…' : 'Download report'}</button></div>
       </header>
-      <div className="flex gap-2 border-b mb-6" role="tablist" aria-label="Interview report sections">
-        {([['report', 'Full report'], ['transcript', 'Transcript']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className="px-4 py-3 text-sm font-bold border-b-2" style={{ color: tab === id ? colors.navy : colors.muted, borderColor: tab === id ? colors.blue : 'transparent' }}>{label}</button>)}
+      <div className="grid sm:grid-cols-3 gap-4 mb-7" aria-label="Score summary">
+        <Summary label="Points" value={session.overall_score == null ? '—' : `${pointsObtained} / ${pointsPossible}`} bg={colors.navy} fg="white" />
+        <Summary label="Main questions" value={String(originals.length)} bg={colors.blue} fg="white" />
+        <Summary label="Follow-ups" value={String(numberOfFollowups)} bg={colors.lime} fg={colors.navy} />
       </div>
-
-      {tab === 'report' ? <div className="space-y-6">
-        <section className="rounded-3xl bg-white p-6 md:p-8 shadow-sm"><h2 className="text-xl font-bold mb-5" style={{ color: colors.navy }}>Question-bank category coverage</h2><CoverageChart areas={categoryAreas} />
+        <section className="rounded-3xl bg-white p-6 md:p-8 shadow-sm mb-7"><h2 className="text-xl font-bold mb-5" style={{ color: colors.navy }}>Question-bank category coverage</h2><CoverageChart areas={categoryAreas} />
           <div className="mt-8 border-t pt-6" style={{ borderColor: 'rgba(17,53,139,0.1)' }}>
             <h3 className="font-bold mb-4" style={{ color: colors.navy }}>Question-bank categories</h3>
             <div className="grid md:grid-cols-3 gap-4">
@@ -295,20 +295,22 @@ export default function FeedbackScreen() {
           </div>
           {!areas.length && <p className="text-sm mt-5" style={{ color: colors.muted }}>This question bank has no structured rubric concepts to chart. Review the answer feedback below for recorded strengths and gaps.</p>}
         </section>
-        <section className="rounded-3xl bg-white p-6 md:p-8 shadow-sm"><div className="flex flex-wrap justify-between gap-3 mb-5"><div><h2 className="text-xl font-bold" style={{ color: colors.navy }}>Weak areas and next steps</h2><p className="text-sm mt-1" style={{ color: colors.muted }}>Gaps filled by follow-up answers are excluded.</p></div><span className="rounded-full px-3 py-1 h-fit text-xs font-bold" style={{ background: 'rgba(97,146,252,0.1)', color: colors.navy }}>{weakQuestions.length} areas to review</span></div>
+      <div className="flex gap-2 border-b mb-6" role="tablist" aria-label="Interview report sections">
+        {([['transcript', 'Transcript'], ['tips', 'Improvement tips']] as const).map(([id, label]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className="px-4 py-3 text-sm font-bold border-b-2" style={{ color: tab === id ? colors.navy : colors.muted, borderColor: tab === id ? colors.blue : 'transparent' }}>{label}</button>)}
+      </div>
+
+      {tab === 'tips' ? <section className="rounded-3xl bg-white p-6 md:p-8 shadow-sm" role="tabpanel"><div className="flex flex-wrap justify-between gap-3 mb-5"><div><h2 className="text-xl font-bold" style={{ color: colors.navy }}>Weak areas and next steps</h2><p className="text-sm mt-1" style={{ color: colors.muted }}>Gaps filled by follow-up answers are excluded.</p></div><span className="rounded-full px-3 py-1 h-fit text-xs font-bold" style={{ background: 'rgba(97,146,252,0.1)', color: colors.navy }}>{weakQuestions.length} areas to review</span></div>
           {weakQuestions.length ? <div className="space-y-4">{weakQuestions.map(({ question, missing, primary }, index) => <article key={question.id} className="rounded-2xl p-5" style={{ background: colors.background }}><p className="text-xs uppercase font-bold" style={{ color: colors.blue }}>Review area {index + 1}</p><h3 className="font-bold mt-1" style={{ color: colors.navy }}>{question.prompt}</h3><p className="text-sm mt-3" style={{ color: colors.muted }}><strong style={{ color: colors.navy }}>Question-specific advice:</strong> {specificAdvice(primary, missing)}</p></article>)}</div> : <p className="rounded-2xl p-5 text-sm" style={{ color: colors.green, background: 'rgba(47,125,50,0.08)' }}>No unresolved weak areas were identified in this session.</p>}
-        </section>
-        <section className="rounded-3xl bg-white p-6 md:p-8 shadow-sm"><h2 className="text-xl font-bold mb-4" style={{ color: colors.navy }}>Score summary</h2><div className="grid sm:grid-cols-3 gap-4"><Summary label="Points" value={session.overall_score == null ? '—' : `${pointsObtained} / ${pointsPossible}`} /><Summary label="Main questions" value={String(originals.length)} /><Summary label="Follow-ups" value={String(numberOfFollowups)} /></div></section>
-      </div> : <section className="space-y-4" role="tabpanel">
+        </section> : <section className="space-y-4" role="tabpanel">
         {session.questions.map((question) => {
           const answer = answerByQuestion.get(question.id)
           const mainIndex = originals.findIndex((item) => item.id === question.id)
           const parentIndex = originals.findIndex((item) => item.id === question.parent_question_id)
           // Same per-question value the points total uses, so the cards add up to it.
           const score = answer?.recovered_score ?? answer?.overall_score
-          return <article key={question.id} className="rounded-3xl bg-white p-6 md:p-7 shadow-sm" style={{ borderLeft: `4px solid ${question.parent_question_id ? '#a8bcff' : colors.blue}` }}>
+          return <article key={question.id} className="rounded-3xl bg-white p-6 md:p-7 shadow-sm" style={{ borderLeft: `4px solid ${question.parent_question_id ? colors.lime : colors.blue}` }}>
             <div className="flex justify-between gap-4">
-              <p className="text-xs uppercase font-bold" style={{ color: colors.blue }}>{question.parent_question_id ? `Follow-up to question ${parentIndex + 1}` : `Question ${mainIndex + 1}`} · {question.difficulty}</p>
+              <p className="text-xs uppercase font-bold" style={{ color: colors.blue }}>{question.parent_question_id ? <span className="mr-2 rounded-full px-3 py-1 tracking-wider" style={{ background: colors.lime, color: colors.navy }}>Follow-up to question {parentIndex + 1}</span> : `Question ${mainIndex + 1} · `}{question.difficulty}</p>
               {answer && <p className="shrink-0 text-right" style={{ color: colors.navy }}><strong className="text-xl">{score == null ? '—' : Math.round(Number(score))}</strong><span className="text-xs" style={{ color: colors.muted }}> / 100</span>{answer.recovered_score != null && answer.overall_score != null && <span className="block text-xs" style={{ color: colors.muted }}>{Math.round(Number(answer.overall_score))} before follow-up</span>}</p>}
             </div>
             <h2 className="text-lg font-bold mt-2" style={{ color: colors.navy }}>{question.prompt}</h2>
@@ -339,6 +341,6 @@ export default function FeedbackScreen() {
   </div>
 }
 
-function Summary({ label, value }: { label: string; value: string }) {
-  return <div className="rounded-2xl p-4" style={{ background: colors.background }}><p className="text-xs font-semibold" style={{ color: colors.muted }}>{label}</p><p className="text-xl font-extrabold mt-1" style={{ color: colors.navy }}>{value}</p></div>
+function Summary({ label, value, bg, fg }: { label: string; value: string; bg: string; fg: string }) {
+  return <div className="rounded-2xl p-5 shadow-sm" style={{ background: bg, color: fg }}><p className="text-sm font-semibold">{label}</p><p className="text-3xl font-extrabold mt-1">{value}</p></div>
 }

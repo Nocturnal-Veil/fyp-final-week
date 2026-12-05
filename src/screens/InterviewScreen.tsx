@@ -259,8 +259,6 @@ export default function InterviewScreen({
           throw new Error(result.error ?? "Topics could not load.")
 
         setTopics(result.topics ?? [])
-
-        setSelectedTopic(result.topics?.[0]?.id ?? "")
       } catch (topicError) {
         setError(
           topicError instanceof Error
@@ -918,7 +916,9 @@ export default function InterviewScreen({
                   className="mt-1 block font-normal"
                   style={{ color: "rgba(17,53,139,0.5)" }}
                 >
-                  {availableQuestionCount === null
+                  {!selectedTopic
+                    ? "Select a topic to see how many questions are available."
+                    : availableQuestionCount === null
                     ? "Checking available questions..."
                     : `${availableQuestionCount} question${availableQuestionCount === 1 ? "" : "s"} available for this topic and difficulty.`}
                 </span>
@@ -928,17 +928,30 @@ export default function InterviewScreen({
                   {error}
                 </p>
               )}
-              <button
-                type="button"
-                onClick={() => void startPractice()}
-                disabled={
-                  !selectedTopic || starting || availableQuestionCount === null
-                }
-                className="w-full rounded-xl py-3 text-sm font-bold disabled:opacity-50"
-                style={{ background: "#C7EF66", color: "#11358B" }}
-              >
-                {starting ? "Starting..." : "Start Practice"}
-              </button>
+              {selectedTopic ? (
+                <>
+                  <p className="mb-2 text-xs font-bold" style={{ color: "#11358B" }}>
+                    Topic: {topics.find((topic) => topic.id === selectedTopic)?.name}
+                  </p>
+                  <button
+                    id="start-practice"
+                    type="button"
+                    onClick={() => void startPractice()}
+                    disabled={starting || availableQuestionCount === null}
+                    className="w-full rounded-xl py-3 text-sm font-bold disabled:opacity-50"
+                    style={{ background: "#C7EF66", color: "#11358B" }}
+                  >
+                    {starting ? "Starting..." : "Start Practice"}
+                  </button>
+                </>
+              ) : (
+                <p
+                  className="rounded-xl py-3 text-center text-sm font-semibold"
+                  style={{ background: "rgba(97,146,252,0.1)", color: "#6192FC" }}
+                >
+                  Select a topic below to start
+                </p>
+              )}
               <button
                 type="button"
                 onClick={() => router.push("/dashboard")}
@@ -989,6 +1002,15 @@ export default function InterviewScreen({
               >
                 A refresh will not immediately erase what you are writing.
               </p>
+              <h3 className="mt-5 font-bold" style={{ color: "#11358B" }}>
+                Pause or exit anytime
+              </h3>
+              <p
+                className="mt-1 text-sm"
+                style={{ color: "rgba(17,53,139,0.58)" }}
+              >
+                Submitted answers are saved, so you can return to the session later.
+              </p>
             </aside>
           </div>
           <section className="mt-9">
@@ -996,50 +1018,49 @@ export default function InterviewScreen({
               Choose a topic
             </h2>
             <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {topics.map((topic) => (
-                <button
-                  type="button"
-                  key={topic.id}
-                  onClick={() => setSelectedTopic(topic.id)}
-                  className="min-h-36 rounded-2xl p-5 text-left"
-                  style={{
-                    background:
-                      selectedTopic === topic.id ? "#11358B" : "white",
-                    border: `1px solid ${
-                      selectedTopic === topic.id
-                        ? "#6192FC"
-                        : "rgba(17,53,139,0.1)"
-                    }`,
-                  }}
-                >
-                  <div
-                    className="mb-4 flex h-9 w-9 items-center justify-center rounded-xl text-lg"
-                    style={{ background: "#6192FC", color: "white" }}
-                  >
-                    +
-                  </div>
-                  <h3
-                    className="font-bold"
-                    style={{
-                      color: selectedTopic === topic.id ? "#EFF0F4" : "#11358B",
+              {topics.map((topic) => {
+                const selected = selectedTopic === topic.id
+                return (
+                  <button
+                    type="button"
+                    key={topic.id}
+                    aria-pressed={selected}
+                    onClick={() => {
+                      setSelectedTopic(topic.id)
+                      // The Start button sits in the panel above; bring it into view once it renders.
+                      window.setTimeout(() => {
+                        const start = document.getElementById("start-practice")
+                        start?.scrollIntoView({ behavior: "smooth", block: "center" })
+                        start?.focus({ preventScroll: true })
+                      }, 0)
                     }}
+                    className={`group relative flex min-h-44 flex-col rounded-3xl p-6 text-left transition-all duration-200 hover:-translate-y-1 hover:bg-[#6192FC] ${
+                      selected ? "bg-[#11358B] ring-4 ring-[#C7EF66]" : "bg-[#11358B]"
+                    }`}
+                    style={{ boxShadow: "0 8px 28px rgba(17,53,139,0.16)" }}
                   >
-                    {topic.name}
-                  </h3>
-                  <p
-                    className="mt-2 text-xs"
-                    style={{
-                      color:
-                        selectedTopic === topic.id
-                          ? "rgba(239,240,244,0.7)"
-                          : "rgba(17,53,139,0.55)",
-                    }}
-                  >
-                    {topic.description ||
-                      "System-curated interview question bank."}
-                  </p>
-                </button>
-              ))}
+                    {selected && (
+                      <span
+                        className="absolute right-5 top-5 flex h-7 w-7 items-center justify-center rounded-full text-sm font-bold"
+                        style={{ background: "#C7EF66", color: "#11358B" }}
+                        aria-hidden="true"
+                      >
+                        ✓
+                      </span>
+                    )}
+                    <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-2xl bg-[#6192FC] text-xl text-white transition-colors group-hover:bg-white group-hover:text-[#6192FC]">
+                      ✦
+                    </div>
+                    <h3 className="text-xl font-bold text-[#EFF0F4]">
+                      {topic.name}
+                    </h3>
+                    <p className="mt-2 flex-1 text-sm text-[rgba(239,240,244,0.72)] group-hover:text-white">
+                      {topic.description ||
+                        "System-curated interview question bank."}
+                    </p>
+                  </button>
+                )
+              })}
             </div>
             {!topics.length && !error && (
               <p
@@ -1167,34 +1188,6 @@ export default function InterviewScreen({
             topicName={session.topic.name}
             enabled={session.status === "in_progress"}
           />
-          <section
-            className="rounded-2xl bg-white p-5"
-            style={{ border: "1px solid rgba(17,53,139,0.1)" }}
-          >
-            <h2 className="font-bold" style={{ color: "#11358B" }}>
-              Instructions
-            </h2>
-            <ul
-              className="mt-4 space-y-3 text-sm leading-relaxed"
-              style={{ color: "rgba(17,53,139,0.7)" }}
-            >
-              <li>Read the question fully before answering.</li>
-              <li>
-                You can type, record, or edit your transcript before submission.
-              </li>
-              <li>
-                Use Pause if you need a short break. Your submitted progress is
-                saved.
-              </li>
-              <li>
-                Exit safely when needed. You can return to this session later.
-              </li>
-              <li>
-                Keep your microphone close and speak clearly for better
-                transcription.
-              </li>
-            </ul>
-          </section>
         </div>
 
         <div className="space-y-5">

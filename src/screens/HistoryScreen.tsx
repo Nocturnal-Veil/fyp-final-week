@@ -32,6 +32,7 @@ export default function HistoryScreen() {
   const [reportError, setReportError] = useState('')
   const [reportBusy, setReportBusy] = useState(false)
   const [reportMessage, setReportMessage] = useState('')
+  const [startingId, setStartingId] = useState<string | null>(null)
 
   useEffect(() => {
     void (async () => {
@@ -55,12 +56,13 @@ export default function HistoryScreen() {
 
   const practiceAgain = async (session: Session) => {
     setMessage('')
+    setStartingId(session.id)
     try {
       const response = await fetch('/api/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topicId: session.topic_id, bankSlug: session.source_bank ?? undefined, documentId: session.document_id ?? undefined, questionIds: session.question_ids }) })
       const result = await response.json()
-      if (!response.ok) { setMessage(result.error ?? 'Could not start the interview.'); return }
+      if (!response.ok) { setMessage(result.error ?? 'Could not start the interview.'); setStartingId(null); return }
       router.push(`/dashboard/interview-${session.document_id ? 'content' : 'curated'}?session=${result.session.id}`)
-    } catch { setMessage('Could not start the interview. Check your connection and try again.') }
+    } catch { setMessage('Could not start the interview. Check your connection and try again.'); setStartingId(null) }
   }
 
   const completed = sessions.filter((session) => session.status === 'completed')
@@ -139,8 +141,32 @@ export default function HistoryScreen() {
 
       {tab === 'practice' ? <>
         {message && <p className="text-sm mb-4" style={{ color: muted }}>{message}</p>}
-        <div className="space-y-4">{sessions.map((session) => <div key={session.id} className="max-w-5xl"><button onClick={() => router.push(`/dashboard/feedback?session=${session.id}`)} className="w-full text-left rounded-2xl p-5 md:p-6 transition-transform hover:-translate-y-0.5" style={{ background: 'white', border: '1px solid rgba(17,53,139,0.08)' }}><div className="flex justify-between gap-4"><div><p className="font-bold" style={{ color: '#11358B' }}>{session.topicName}</p><p className="text-sm mt-1" style={{ color: muted }}>{new Date(session.started_at).toLocaleString()} · {session.questionCount} questions · {session.status === 'completed' ? 'Complete' : 'In progress'}</p>{session.llm_status === 'fallback' && <span className="inline-block text-xs mt-3 px-2 py-1 rounded-full" style={{ background: 'rgba(97,146,252,0.1)', color: '#6192FC' }}>AI feedback unavailable</span>}</div><div className="text-right shrink-0">{session.overall_score === null ? <span className="text-sm font-bold" style={{ color: '#6192FC' }}>Resume</span> : <><p className="text-3xl font-extrabold" style={{ color: scoreColor(Number(session.overall_score)) }}>{Math.round(Number(session.overall_score))}</p><p className="text-xs" style={{ color: 'rgba(17,53,139,0.45)' }}>overall score</p></>}</div></div></button>{session.status === 'completed' && <button onClick={() => void practiceAgain(session)} className="mt-2 px-4 py-2 rounded-xl text-sm font-bold" style={{ background: '#C7EF66', color: '#11358B' }}>Practice again</button>}</div>)}</div>
-        {!sessions.length && !message && <p className="rounded-2xl bg-white p-6 text-sm" style={{ color: muted }}>Finish an interview to see it here.</p>}
+        <div className="space-y-4">{completed.map((session) => {
+          const score = session.overall_score === null ? null : Math.round(Number(session.overall_score))
+          const color = score === null ? '#6192FC' : scoreColor(score)
+          const started = new Date(session.started_at)
+          return <article key={session.id} className="rounded-2xl bg-white p-5 md:p-6 shadow-sm flex flex-col md:flex-row md:items-center gap-5 transition-shadow hover:shadow-md" style={{ border: '1px solid rgba(17,53,139,0.08)', borderLeft: `5px solid ${color}` }}>
+            <div className="w-16 h-16 shrink-0 rounded-full grid place-items-center" style={{ background: `conic-gradient(${color} ${(score ?? 0) * 3.6}deg, rgba(17,53,139,0.08) 0)` }} aria-label={score === null ? 'No score yet' : `Overall score ${score} out of 100`}>
+              <div className="w-12 h-12 rounded-full bg-white grid place-items-center text-lg font-extrabold" style={{ color }}>{score ?? '—'}</div>
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-bold truncate" style={{ color: '#11358B' }}>{session.topicName}</h2>
+                <span className="text-xs font-bold px-2.5 py-1 rounded-full" style={{ background: 'rgba(199,239,102,0.45)', color: '#11358B' }}>Completed</span>
+                {session.llm_status === 'fallback' && <span className="text-xs font-semibold px-2.5 py-1 rounded-full" style={{ background: 'rgba(97,146,252,0.1)', color: '#6192FC' }}>AI feedback unavailable</span>}
+              </div>
+              <p className="text-sm mt-2 flex flex-wrap gap-x-4 gap-y-1" style={{ color: muted }}>
+                <span>{started.toLocaleDateString(undefined, { dateStyle: 'medium' })} · {started.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</span>
+                <span>{session.questionCount} questions</span>
+              </p>
+            </div>
+            <div className="flex gap-2 shrink-0">
+              <button type="button" onClick={() => router.push(`/dashboard/feedback?session=${session.id}`)} className="px-4 py-2.5 rounded-xl text-sm font-bold bg-[#D7E6FF] transition-colors hover:bg-[#c2d8ff]" style={{ color: '#11358B' }}>View feedback</button>
+              <button type="button" disabled={startingId !== null} onClick={() => void practiceAgain(session)} className="px-4 py-2.5 rounded-xl text-sm font-bold disabled:opacity-60" style={{ background: '#C7EF66', color: '#11358B' }}>{startingId === session.id ? 'Starting…' : 'Practice again'}</button>
+            </div>
+          </article>
+        })}</div>
+        {!completed.length && !message && <p className="rounded-2xl bg-white p-6 text-sm" style={{ color: muted }}>Finish an interview to see it here.</p>}
       </> : <>
         <section className="rounded-2xl bg-white p-4 md:p-5 mb-5" aria-label="Filter recorded sessions">
           <div className="flex flex-wrap items-end gap-3">
